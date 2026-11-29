@@ -95,8 +95,8 @@ final class TransferJob {
     String name = "";
     long size = -1;
 
-    String state = QUEUED;
-    String message = "";
+    volatile String state = QUEUED;
+    volatile String message = "";
     long updatedAt;
 
     static TransferJob send(String id, String target, String label, String base, String code, String token) {

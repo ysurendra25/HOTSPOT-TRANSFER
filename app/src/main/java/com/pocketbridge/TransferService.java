@@ -264,6 +264,8 @@ public final class TransferService extends Service {
             while ((job = queue.takeNext()) != null) {
                 Running running = new Running(job);
                 current = running;
+                // Cancelled between being taken from the queue and becoming current.
+                if (TransferJob.CANCELLED.equals(job.state)) running.stop(TransferJob.CANCELLED, job.message);
                 run(running);
                 current = null;
             }
@@ -320,6 +322,7 @@ public final class TransferService extends Service {
         TransferJob job = running.job;
         Meter meter = new Meter(job);
         try {
+            if (running.stopped()) throw new java.io.InterruptedIOException("stopped");
             publish(job, job.doneBytes(), job.totalBytes(), 0);
             if (job.isDownload()) download(running, meter);
             else if (TransferJob.TO_INBOX.equals(job.target)) keepOnPhone(running, meter);

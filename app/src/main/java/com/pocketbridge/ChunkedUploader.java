@@ -130,6 +130,21 @@ final class ChunkedUploader {
      */
     void stop() {
         stopped = true;
+        disconnectAll();
+        // A request that was still connecting is not closed by disconnect() (it
+        // connects afterwards and would wait for its read timeout), so keep closing
+        // whatever is open for a short while.
+        Thread closer = new Thread(() -> {
+            for (int i = 0; i < 20 && !active.isEmpty(); i++) {
+                try { Thread.sleep(100); } catch (InterruptedException interrupted) { return; }
+                disconnectAll();
+            }
+        }, "PocketBridge-upload-stop");
+        closer.setDaemon(true);
+        closer.start();
+    }
+
+    private void disconnectAll() {
         for (HttpURLConnection connection : active) {
             try { connection.disconnect(); } catch (RuntimeException ignored) { /* already closed */ }
         }
@@ -150,6 +165,7 @@ final class ChunkedUploader {
         connection.setUseCaches(false);
         if (bearer != null) connection.setRequestProperty("Authorization", bearer);
         active.add(connection);
+        if (stopped) { close(connection); throw new java.io.InterruptedIOException("Upload cancelled."); }
         return connection;
     }
 

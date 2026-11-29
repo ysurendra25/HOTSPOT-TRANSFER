@@ -62,6 +62,7 @@ final class TransferQueue {
 
     /** Adds a job, or replaces the one with the same id (a resend resumes it). */
     synchronized void put(TransferJob job) {
+        if (job.updatedAt == 0) job.updatedAt = System.currentTimeMillis();
         for (int i = 0; i < jobs.size(); i++) {
             if (jobs.get(i).id.equals(job.id)) { jobs.set(i, job); save(); return; }
         }
