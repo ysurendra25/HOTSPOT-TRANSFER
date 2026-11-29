@@ -1320,7 +1320,7 @@ func runDesktop(args []string) int {
 		return 0
 	case opts.Quit:
 		if err := askRunning("quit"); err != nil {
-			return 0 // nothing running
+			return 5 // nothing was running (the installer reads 0 as "it was running")
 		}
 		// Wait for the port to free so an installer can replace the exe.
 		for i := 0; i < 40; i++ {
