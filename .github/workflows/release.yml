@@ -108,8 +108,53 @@ jobs:
       - name: Test Edge presenter and receiver
         run: node tools/test-edge-presentation.mjs
 
+  windows-desktop:
+    # PocketBridge Desktop installers and portable ZIPs, cross-built from Linux
+    # (Go for windows/amd64 + windows/arm64, go-winres, NSIS).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - name: Check the tag, version, helper and desktop resources agree
+        run: |
+          version="${RELEASE_TAG#v}"
+          grep -q "versionName = \"$version\"" app/build.gradle.kts || { echo "::error::app/build.gradle.kts versionName is not $version"; exit 1; }
+          grep -q "const helperVersion = \"$version\"" tools/win-control/upstream-v0.1.0/web-remote-desktop-0.1.0/main.go || { echo "::error::helperVersion is not $version"; exit 1; }
+          grep -q "\"file_version\": \"$version\"" tools/desktop/winres.json || { echo "::error::tools/desktop/winres.json is not $version"; exit 1; }
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache-dependency-path: tools/win-control/upstream-v0.1.0/web-remote-desktop-0.1.0/go.sum
+      - name: Install NSIS and go-winres
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nsis
+          makensis -VERSION
+          go install github.com/tc-hib/go-winres@v0.3.3
+      - name: Vet and test the helper (desktop mode included)
+        working-directory: tools/win-control/upstream-v0.1.0/web-remote-desktop-0.1.0
+        run: |
+          go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+          GOOS=windows GOARCH=arm64 go vet ./...
+          go test ./...
+      - name: Build installers and portable ZIPs
+        run: |
+          OUT=release-assets bash tools/desktop/build-desktop.sh
+          version="${RELEASE_TAG#v}"
+          for arch in x64 arm64; do
+            test -s "release-assets/PocketBridge-Desktop-$version-win-$arch-setup.exe"
+            test -s "release-assets/PocketBridge-Desktop-$version-win-$arch.zip"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-desktop-release
+          path: release-assets/*
+          if-no-files-found: error
+
   publish:
-    needs: [ android, windows-helper ]
+    needs: [ android, windows-helper, windows-desktop ]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -122,7 +167,16 @@ jobs:
           path: release-assets
           merge-multiple: true
       - name: Generate checksums
-        run: cd release-assets && sha256sum *.apk *.zip > SHA256SUMS.txt
+        run: |
+          version="${RELEASE_TAG#v}"
+          cd release-assets
+          for f in "PocketBridge-$version-universal.apk" \
+                   "PocketBridge-Desktop-$version-win-x64-setup.exe" "PocketBridge-Desktop-$version-win-arm64-setup.exe" \
+                   "PocketBridge-Desktop-$version-win-x64.zip" "PocketBridge-Desktop-$version-win-arm64.zip"; do
+            test -s "$f" || { echo "::error::release asset $f is missing"; exit 1; }
+          done
+          sha256sum *.apk *.zip *.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:

@@ -10,3 +10,6 @@ captures/
 
 
 outputs/
+
+# build output of tools/win-control/build.ps1 and similar
+dist/
