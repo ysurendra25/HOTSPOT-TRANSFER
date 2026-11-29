@@ -19,7 +19,7 @@ func windowsRadiosSupported() bool { return true }
 // (always present on Windows 10/11), so the helper stays a single static Go
 // binary. Turning every radio Off is what airplane mode does; the Settings
 // "Airplane mode" switch itself is not exposed to apps.
-func radiosScript(target string) string {
+func radiosScript(target, keep string) string {
 	return `$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation` + "`" + `1' })[0]
@@ -31,9 +31,10 @@ $access = Await ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows
 if ($access -ne 'Allowed') { throw "Windows denied radio control ($access). Allow it under Settings > Privacy > Radios." }
 $radios = Await ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
 $target = '` + target + `'
+$keep = '` + keep + `'
 $out = @()
 foreach ($radio in $radios) {
-  if ($target -ne 'Query') {
+  if ($target -ne 'Query' -and -not ($keep -ne '' -and [string]$radio.Kind -eq $keep)) {
     $result = Await ($radio.SetStateAsync([Windows.Devices.Radios.RadioState]::$target)) ([Windows.Devices.Radios.RadioAccessStatus])
     if ($result -ne 'Allowed') { $out += ('{0}={1}({2})' -f $radio.Kind, $radio.State, $result); continue }
   }
@@ -57,11 +58,14 @@ func encodePowerShell(script string) string {
 	return base64.StdEncoding.EncodeToString(u)
 }
 
-func runRadios(target string) (string, error) {
+func runRadios(target string) (string, error) { return runRadiosKeep(target, "") }
+
+// runRadiosKeep is runRadios leaving radios of kind keep ("WiFi") as they are.
+func runRadiosKeep(target, keep string) (string, error) {
 	radiosMu.Lock()
 	defer radiosMu.Unlock()
 	cmd := exec.Command(system32(`WindowsPowerShell\v1.0\powershell.exe`), "-NoProfile", "-NonInteractive",
-		"-ExecutionPolicy", "Bypass", "-EncodedCommand", encodePowerShell(radiosScript(target)))
+		"-ExecutionPolicy", "Bypass", "-EncodedCommand", encodePowerShell(radiosScript(target, keep)))
 	hideConsole(cmd)
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimSpace(string(out))
@@ -83,6 +87,18 @@ func lastLine(s string) string {
 }
 
 func windowsRadiosState() (string, error) { return runRadios("Query") }
+
+// setWindowsRadiosKeep is setWindowsRadios that can leave Wi-Fi on, so
+// "airplane mode" keeps the laptop on the phone's hotspot.
+func setWindowsRadiosKeep(on, keepWifi bool) (string, error) {
+	if on {
+		return runRadios("On")
+	}
+	if keepWifi {
+		return runRadiosKeep("Off", "WiFi")
+	}
+	return runRadios("Off")
+}
 
 // setWindowsRadios turns every radio on (on=true) or off (airplane).
 func setWindowsRadios(on bool) (string, error) {

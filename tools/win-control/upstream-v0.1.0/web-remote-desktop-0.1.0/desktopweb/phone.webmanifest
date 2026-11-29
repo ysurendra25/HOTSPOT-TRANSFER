@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "PocketBridge",
+  "short_name": "PocketBridge",
+  "description": "The phone's PocketBridge page on this laptop: files, chat, screen and camera over the hotspot.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#071114",
+  "theme_color": "#0E8469",
+  "icons": [
+    {"src": "/_desktop/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/_desktop/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "/_desktop/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "shortcuts": [
+    {"name": "PocketBridge Desktop", "url": "/_desktop/", "icons": [{"src": "/_desktop/icon-192.png", "sizes": "192x192"}]}
+  ]
+}

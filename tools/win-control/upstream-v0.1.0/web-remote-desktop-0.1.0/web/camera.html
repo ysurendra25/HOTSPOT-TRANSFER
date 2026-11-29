@@ -65,7 +65,12 @@
   const requests = new Map();
   const say = message => { status.textContent = message; };
 
-  if (location.pathname === '/offline-camera') phone.value = new URLSearchParams(location.hash.slice(1)).get('phone') || '';
+  if (location.pathname === '/offline-camera') {
+    const args = new URLSearchParams(location.hash.slice(1));
+    phone.value = args.get('phone') || '';
+    // PocketBridge Desktop passes the paired code in the fragment (never sent to a server).
+    if (/^\d{6}$/.test(args.get('code') || '') && $('code')) $('code').value = args.get('code');
+  }
   if (pairedPage) {
     phone.parentElement.querySelectorAll('label[for=phone],label[for=code],#phone,#code').forEach(el => el.hidden = true);
     connect.disabled = true;

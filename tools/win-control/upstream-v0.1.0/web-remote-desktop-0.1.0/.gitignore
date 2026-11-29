@@ -12,3 +12,6 @@ cloudflared-config.yml
 *.bin
 frame*.jpg
 *.bak*
+
+# go-winres output, made by tools/desktop/build-desktop.sh and removed after the build
+*.syso

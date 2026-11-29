@@ -60,43 +60,29 @@ func defaultConfig() Config {
 
 var cfg Config
 
+// appMode is "desktop" in the installable PocketBridge Desktop build
+// (go build -ldflags "-X main.appMode=desktop"); --desktop does the same for
+// the portable helper exe. Empty means the classic portable helper.
+var appMode = ""
+
 func main() {
 	log.SetFlags(log.LstdFlags)
-	saveConfig := loadConfig()
-	addr := listenAddr(cfg)
-	listener, err := net.Listen("tcp", addr)
+	args := os.Args[1:]
+	if desktopRequested(args) {
+		os.Exit(runDesktop(args))
+	}
+	runHelper()
+}
+
+// runHelper is the classic portable helper: config next to the exe, the
+// pairing links printed, and the process ends only with its window.
+func runHelper() {
+	listener, err := openHelper()
 	if err != nil {
-		if isAddrInUse(err) {
-			log.Fatalf("Port %d is already in use. If PocketBridge is open, use the LAN link from its original window.", listenPort(cfg))
-		}
-		log.Fatalf("Could not start the helper on %s: %v", addr, err)
+		log.Fatal(err)
 	}
 	defer listener.Close()
-	setupLogFile()
-	if saveConfig {
-		data, err := json.MarshalIndent(cfg, "", "  ")
-		if err != nil {
-			log.Fatal(err)
-		}
-		if err := os.WriteFile(configPath(), data, 0600); err != nil {
-			log.Fatalf("Could not save config.json. Extract the helper into a writable folder: %v", err)
-		}
-	}
-
-	n := numDisplays()
-	if cfg.Monitor >= n {
-		log.Printf("[pc-remote] monitor %d does not exist (have %d) — using 0", cfg.Monitor, n)
-		cfg.Monitor = 0
-	}
-
-	mux := newMux()
-
-	// Keep the tunnel alive for as long as the server runs.
-	go superviseTunnel(context.Background())
-	// A sleeping PC drops the tunnel and can't be woken from a phone — hold it
-	// awake per policy (see wake_windows.go).
-	go keepAwake(func() string { return liveCfg().KeepAwake })
-
+	addr := listenAddr(cfg)
 	log.Printf("[pc-remote] listening on %s | monitor=%d fps=%d q=%d maxw=%d", addr, cfg.Monitor, cfg.FPS, cfg.Quality, cfg.MaxW)
 	fmt.Printf("On this laptop: http://127.0.0.1:%d/?t=%s\n", listenPort(cfg), cfg.Token)
 	links := lanURLs(listenPort(cfg), cfg.Token)
@@ -107,10 +93,57 @@ func main() {
 		fmt.Println("No private IPv4 address found. Connect the laptop to the phone's hotspot and restart this helper.")
 	}
 	writeLinkFile(links)
-	server := &http.Server{Handler: mux, ConnContext: rememberConn}
-	if err := server.Serve(listener); err != nil {
+	if err := serveHelper(listener); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// openHelper loads the config, binds the helper port (7070) and starts the
+// background work (tunnel, keep-awake). It returns an error instead of exiting
+// so the desktop app can show it and keep its own window working.
+func openHelper() (net.Listener, error) {
+	saveConfig, err := loadConfigFile()
+	if err != nil {
+		return nil, err
+	}
+	addr := listenAddr(cfg)
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		if isAddrInUse(err) {
+			return nil, fmt.Errorf("Port %d is already in use. If PocketBridge is open, use the LAN link from its original window.", listenPort(cfg))
+		}
+		return nil, fmt.Errorf("Could not start the helper on %s: %v", addr, err)
+	}
+	setupLogFile()
+	if saveConfig {
+		data, err := json.MarshalIndent(cfg, "", "  ")
+		if err != nil {
+			listener.Close()
+			return nil, err
+		}
+		if err := os.WriteFile(configPath(), data, 0600); err != nil {
+			listener.Close()
+			return nil, fmt.Errorf("Could not save config.json. Extract the helper into a writable folder: %v", err)
+		}
+	}
+
+	n := numDisplays()
+	if cfg.Monitor >= n {
+		log.Printf("[pc-remote] monitor %d does not exist (have %d) — using 0", cfg.Monitor, n)
+		cfg.Monitor = 0
+	}
+	// Keep the tunnel alive for as long as the server runs.
+	go superviseTunnel(context.Background())
+	// A sleeping PC drops the tunnel and can't be woken from a phone — hold it
+	// awake per policy (see wake_windows.go).
+	go keepAwake(func() string { return liveCfg().KeepAwake })
+	return listener, nil
+}
+
+// serveHelper serves every helper route on the bound listener until it fails.
+func serveHelper(listener net.Listener) error {
+	server := &http.Server{Handler: newMux(), ConnContext: rememberConn}
+	return server.Serve(listener)
 }
 
 // newMux wires every helper route. It is a function of its own so the routing
@@ -198,7 +231,7 @@ func cors(next http.Handler) http.Handler {
 
 // Only the instance that acquired the listening port publishes its pairing links.
 func writeLinkFile(links []string) {
-	p := filepath.Join(exeDir(), "pc-remote-links.txt")
+	p := filepath.Join(dataDir(), "pc-remote-links.txt")
 	if err := os.WriteFile(p, []byte(strings.Join(links, "\r\n")+"\r\n"), 0600); err != nil {
 		log.Printf("Could not save pc-remote-links.txt: %v", err)
 	}
@@ -216,7 +249,7 @@ func isAddrInUse(err error) bool {
 
 // Keep diagnostics on disk and in the foreground console. Pairing links go to stdout.
 func setupLogFile() {
-	p := filepath.Join(exeDir(), "pc-remote.log")
+	p := filepath.Join(dataDir(), "pc-remote.log")
 	// Don't let it grow forever on a machine that's always on.
 	if fi, err := os.Stat(p); err == nil && fi.Size() > 2<<20 {
 		_ = os.Rename(p, p+".1")
@@ -230,26 +263,41 @@ func setupLogFile() {
 }
 
 func configPath() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return "config.json"
+	return filepath.Join(dataDir(), "config.json")
+}
+
+// dataDir holds config.json, the log and the link file: next to the exe for
+// the portable helper, %LOCALAPPDATA%\PocketBridgeDesktop for the desktop app
+// (its exe lives in a per-user Programs folder that an update replaces).
+func dataDir() string {
+	if desktopMode() {
+		return desktopDataDir()
 	}
-	return filepath.Join(filepath.Dir(exe), "config.json")
+	return exeDir()
 }
 
 // Load config before binding, but let only the process that obtains the port save changes.
 func loadConfig() bool {
+	dirty, err := loadConfigFile()
+	if err != nil {
+		log.Fatal(err)
+	}
+	return dirty
+}
+
+// loadConfigFile is loadConfig returning its error (the desktop app shows it).
+func loadConfigFile() (bool, error) {
 	b, err := os.ReadFile(configPath())
 	cfg = defaultConfig()
 	if errors.Is(err, os.ErrNotExist) {
-		return true
+		return true, nil
 	}
 	if err != nil {
-		log.Fatalf("Could not read config.json: %v", err)
+		return false, fmt.Errorf("Could not read config.json: %v", err)
 	}
 	cfg.Token = ""
 	if err := json.Unmarshal(b, &cfg); err != nil {
-		log.Fatalf("[pc-remote] config.json is invalid: %v", err)
+		return false, fmt.Errorf("[pc-remote] config.json is invalid: %v", err)
 	}
 	dirty := cfg.Token == ""
 	if dirty {
@@ -277,7 +325,7 @@ func loadConfig() bool {
 		cfg.FPS, cfg.Quality, cfg.MaxW = 30, jpegDefaultQuality, jpegDefaultMaxWidth
 		dirty = true
 	}
-	return dirty
+	return dirty, nil
 }
 
 // auth wraps a handler with a constant-time token check. The token may arrive

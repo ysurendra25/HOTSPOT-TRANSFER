@@ -39,6 +39,8 @@ video{margin-top:12px;background:#000;max-height:50vh;width:100%;object-fit:cont
   const phoneField = document.querySelector('#phone'), codeField = document.querySelector('#code');
   form.hidden = !standalone;
   phoneField.value = phone?.origin || '';
+  // PocketBridge Desktop opens this window with the paired code in the fragment (never sent to a server).
+  if (standalone && /^\d{6}$/.test(args.get('code') || '')) codeField.value = args.get('code');
   document.querySelector('#destination').textContent = standalone ? 'Enter the hotspot link and the current code from PocketBridge on the phone.' : 'Your selection will be visible on the phone at ' + phone.host + '.';
   let pairing, localPublisher = '';
   let channel, rpcId = 0, generation = 0, stream, peer, published = false;
