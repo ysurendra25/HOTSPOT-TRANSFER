@@ -46,6 +46,8 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_QR_CAMERA_PERMISSION = 46;
     private static final int REQUEST_SAVE_CHAT_ATTACHMENT = 47;
     private static final int REQUEST_CAMERA_PERMISSION = 48;
+    private static final int REQUEST_SEND_FOLDER = 50;
+    private static final int REQUEST_NOTIFICATIONS = 51;
     private static final int COLOR_INK = Color.rgb(232, 241, 244);
     private static final int COLOR_MUTED = Color.rgb(157, 178, 187);
     private static final int COLOR_GREEN = Color.rgb(40, 177, 140);
@@ -210,6 +212,9 @@ public final class MainActivity extends Activity {
         refreshScreenButton();
         CameraSessionService.attachRenderers(phoneCameraPreview, laptopCameraPreview);
         refreshCameraStatus();
+        TransferStatus.addListener(transferListener);
+        // A transfer paused by Android (time limit, app killed) continues now.
+        TransferService.resumePending(this);
     }
 
     /** The screen button doubles as the way to stop screen sharing while it runs. */
@@ -255,6 +260,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        TransferStatus.removeListener(transferListener);
         CameraCallNotifier.appVisible = false;
         // A request that arrived while the app was open now needs its notification.
         CameraCallNotifier.refresh(this);
@@ -441,9 +447,20 @@ public final class MainActivity extends Activity {
         copyGap.topMargin = dp(2);
         content.addView(copyButton, copyGap);
 
-        Button sendFromPhone = button("Choose a file to send to laptop", COLOR_GREEN);
+        // Send (files) and Send folder side by side; both go through the same
+        // Laptop / Other phone / Keep-for-Edge chooser.
+        LinearLayout sendRow = new LinearLayout(this);
+        sendRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button sendFromPhone = button("Send files", COLOR_GREEN);
         sendFromPhone.setOnClickListener(v -> choosePhoneFiles(REQUEST_SEND_FILE));
-        content.addView(sendFromPhone, matchWrap());
+        Button sendFolder = button("Send folder", COLOR_GREEN);
+        sendFolder.setOnClickListener(v -> choosePhoneFolder());
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, -2, 1f);
+        LinearLayout.LayoutParams halfGap = new LinearLayout.LayoutParams(0, -2, 1f);
+        halfGap.leftMargin = dp(8);
+        sendRow.addView(sendFromPhone, half);
+        sendRow.addView(sendFolder, halfGap);
+        content.addView(sendRow, matchWrap());
 
         Button shareInFiles = button("Add files to Edge for this session", COLOR_GREEN);
         shareInFiles.setOnClickListener(v -> {
@@ -1850,49 +1867,20 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** The download runs in TransferService (survives the activity); progress comes back through TransferStatus. */
     private void downloadLaptopFile(String url, String name, long listedSize) {
-        background.execute(() -> {
-            java.io.File received = null;
-            DownloadPublisher.Notifier notifier = new DownloadPublisher.Notifier(this, LaptopFileTransfer.safeName(name));
-            notifier.stage("Downloading");
-            try {
-                received = LaptopFileTransfer.download(this, url,
-                        new java.io.File(getFilesDir(), "received"), name, listedSize, notifier);
-                long bytes = received.length();
-                ChatStore.appendFile(this, LaptopFileTransfer.safeName(name), received.getName(), bytes, "laptop");
-                // The chat keeps its own copy for the laptop page; the user's copy goes to
-                // system Downloads so it shows in Files and the Downloads list.
-                String mime = MediaTypeClassifier.mimeType(name, null);
-                String savedWhere;
-                try {
-                    android.net.Uri saved = DownloadPublisher.publish(this, received, name, mime, notifier.stage("Saving"));
-                    notifier.done(saved, mime);
-                    savedWhere = "Saved to Downloads and added to Share chat.";
-                } catch (Exception notPublished) {
-                    notifier.failed(valueOr(notPublished.getMessage(), "Could not add it to Downloads."));
-                    savedWhere = "Saved in Share chat, but not in Downloads: " + valueOr(notPublished.getMessage(), "storage error");
-                }
-                final String result = savedWhere;
-                laptopDownloadsInProgress.remove(url);
-                laptopDownloadsComplete.add(url);
-                runOnUiThread(() -> {
-                    if (laptopFileAdapter != null) laptopFileAdapter.notifyDataSetChanged();
-                    if (edgeAdapter != null) edgeAdapter.notifyDataSetChanged();
-                    Toast.makeText(this, result, Toast.LENGTH_LONG).show();
-                    showTab(3);
-                });
-            } catch (Exception error) {
-                if (received != null) { /*noinspection ResultOfMethodCallIgnored*/ received.delete(); }
-                laptopDownloadsInProgress.remove(url);
-                String message = error.getMessage() == null ? "Could not download this laptop file." : error.getMessage();
-                notifier.failed(message);
-                runOnUiThread(() -> {
-                    if (laptopFileAdapter != null) laptopFileAdapter.notifyDataSetChanged();
-                    if (edgeAdapter != null) edgeAdapter.notifyDataSetChanged();
-                    Toast.makeText(this, message, Toast.LENGTH_LONG).show();
-                });
-            }
-        });
+        TransferJob job = TransferJob.download(
+                TransferJob.stableId("download", url.replaceAll("[?#].*$", ""), name, String.valueOf(listedSize)),
+                url, name, listedSize);
+        askForNotifications();
+        try {
+            startTransferService(TransferService.sendIntent(this, job));
+            Toast.makeText(this, "Downloading " + LaptopFileTransfer.safeName(name) + "…", Toast.LENGTH_SHORT).show();
+        } catch (RuntimeException notAllowed) {
+            laptopDownloadsInProgress.remove(url);
+            if (laptopFileAdapter != null) laptopFileAdapter.notifyDataSetChanged();
+            Toast.makeText(this, "Android did not allow the download to start: " + valueOr(notAllowed.getMessage(), "try again"), Toast.LENGTH_LONG).show();
+        }
     }
 
     private void postLaptopPowerAction(String link, String action, boolean confirmed, TextView status) {
@@ -2750,8 +2738,12 @@ public final class MainActivity extends Activity {
                     });
                     return;
                 }
-                chooseSendTarget(selected);
+                chooseSendTarget(selected, data);
             }
+            return;
+        }
+        if (requestCode == REQUEST_SEND_FOLDER) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) folderPicked(data.getData(), data);
             return;
         }
         if (requestCode == REQUEST_SCREEN_CAPTURE) {
@@ -2811,218 +2803,227 @@ public final class MainActivity extends Activity {
         } catch (IllegalArgumentException invalid) { return null; }
     }
 
+    // ---- Transfers run in TransferService; this side picks, starts and shows progress ----
+
+    private void startTransferService(Intent intent) {
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent); else startService(intent);
+    }
+
+    /** Android 13+: the transfer notification (progress, Cancel) needs this permission. */
+    private void askForNotifications() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS);
+        }
+    }
+
+    /** Keeps read access to a picked document or folder, so the service can resume after a restart. */
+    private void keepReadGrant(android.net.Uri uri, Intent result) {
+        int flags = result == null ? Intent.FLAG_GRANT_READ_URI_PERMISSION : result.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        if (flags == 0) return;
+        try { getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+        catch (RuntimeException notPersistable) { /* a provider without persistable grants: works while the app runs */ }
+    }
+
+    private void choosePhoneFolder() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try { startActivityForResult(picker, REQUEST_SEND_FOLDER); }
+        catch (Exception error) { Toast.makeText(this, "Could not open the folder picker.", Toast.LENGTH_SHORT).show(); }
+    }
+
+    /** Lists the picked folder (relative paths kept), then asks where it goes. */
+    private void folderPicked(android.net.Uri tree, Intent result) {
+        keepReadGrant(tree, result);
+        Toast.makeText(this, "Reading the folder…", Toast.LENGTH_SHORT).show();
+        background.execute(() -> {
+            try {
+                FolderWalk.Result walk = UriSources.walkTree(this, tree, () -> isFinishing());
+                List<TransferJob.Item> items = UriSources.items(tree, walk);
+                runOnUiThread(() -> {
+                    if (items.isEmpty()) {
+                        Toast.makeText(this, "The folder " + walk.folder + " has no files to send.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    String files = items.size() == 1 ? "1 file" : items.size() + " files";
+                    String size = android.text.format.Formatter.formatShortFileSize(this, walk.bytes);
+                    if (walk.skipped > 0) {
+                        Toast.makeText(this, walk.skipped + " item(s) too deep or too many to send were left out.", Toast.LENGTH_LONG).show();
+                    }
+                    List<String> grants = new ArrayList<>();
+                    grants.add(tree.toString());
+                    chooseTarget("Send folder " + walk.folder + " (" + files + ", " + size + ") to", items, walk.folder, grants,
+                            () -> startSend(TransferJob.TO_INBOX, "this phone's shared inbox", "", null, null, items, walk.folder, grants));
+                });
+            } catch (Exception error) {
+                String message = valueOr(error.getMessage(), "Could not read the folder.");
+                runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
     /**
-     * Where the picked files go: the laptop helper (resumable upload to its
+     * Where picked files go: the laptop helper (resumable upload to its
      * PocketBridge folder), the other phone (its inbox), or, as before, this
      * phone's shared inbox for Edge to download. Without a helper link or a
      * connected phone the old behaviour runs directly.
      */
-    private void chooseSendTarget(List<android.net.Uri> selected) {
+    private void chooseSendTarget(List<android.net.Uri> selected, Intent result) {
         if (selected.isEmpty()) return;
-        HelperLink helper = savedHelperLinkOrNull();
-        PeerCameraLink.Target peer = PeerCameraLink.INSTANCE.target();
+        List<TransferJob.Item> items = new ArrayList<>();
+        List<String> grants = new ArrayList<>();
+        for (android.net.Uri uri : selected) {
+            keepReadGrant(uri, result);
+            grants.add(uri.toString());
+            items.add(new TransferJob.Item(uri.toString(), "", "", -1, 0));
+        }
         Runnable keepHere = () -> {
             for (android.net.Uri uri : selected) savePhoneFileForLaptop(uri);
             if (selected.size() > 1) Toast.makeText(this, "Queued " + selected.size() + " files in order.", Toast.LENGTH_SHORT).show();
         };
+        chooseTarget("Send " + (selected.size() == 1 ? "1 file" : selected.size() + " files") + " to", items, "", grants, keepHere);
+    }
+
+    private void chooseTarget(String title, List<TransferJob.Item> items, String folder, List<String> grants, Runnable keepHere) {
+        HelperLink helper = savedHelperLinkOrNull();
+        PeerCameraLink.Target peer = PeerCameraLink.INSTANCE.target();
         if (helper == null && peer == null) { keepHere.run(); return; }
         List<String> labels = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
         if (helper != null) {
             labels.add("Laptop (Windows helper at " + helper.host + ")");
-            actions.add(() -> sendToReceiver(selected, "http://" + helper.host + ":" + helper.port, null, helper.token, false, "the laptop"));
+            actions.add(() -> startSend(TransferJob.TO_LAPTOP, "the laptop", "http://" + helper.host + ":" + helper.port,
+                    null, helper.token, items, folder, grants));
         }
         if (peer != null) {
             labels.add("Other phone (" + addressFrom(peer.origin) + ")");
-            actions.add(() -> sendToReceiver(selected, peer.origin, peer.code, null, true, "the other phone"));
+            actions.add(() -> startSend(TransferJob.TO_PEER, "the other phone", peer.origin, peer.code, null, items, folder, grants));
         }
         labels.add("Keep on this phone for Edge to download");
         actions.add(keepHere);
         new android.app.AlertDialog.Builder(this)
-                .setTitle("Send " + (selected.size() == 1 ? "1 file" : selected.size() + " files") + " to")
+                .setTitle(title)
                 .setItems(labels.toArray(new String[0]), (dialog, which) -> actions.get(which).run())
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
-    /** A picked document as an upload source: positional reads through its descriptor. */
-    private static final class UriSource implements ChunkedUploader.Source {
-        final android.content.ContentResolver resolver;
-        final android.net.Uri uri;
-        final String name;
-        final long size;
-        final long lastModified;
-        UriSource(android.content.ContentResolver resolver, android.net.Uri uri, String name, long size, long lastModified) {
-            this.resolver = resolver; this.uri = uri; this.name = name; this.size = size; this.lastModified = lastModified;
+    /** Hands a send to TransferService and shows its progress. */
+    private void startSend(String target, String label, String base, String code, String token,
+                           List<TransferJob.Item> items, String folder, List<String> grants) {
+        List<String> key = new ArrayList<>();
+        key.add(target);
+        key.add(base);
+        for (TransferJob.Item item : items) key.add(item.uri + "|" + item.relPath);
+        TransferJob job = TransferJob.send(TransferJob.stableId(key.toArray(new String[0])), target, label, base, code, token);
+        for (TransferJob.Item item : items) {
+            job.items.add(new TransferJob.Item(item.uri, item.relPath, item.name, item.size, item.lastModified));
         }
-        @Override public String name() { return name; }
-        @Override public long size() { return size; }
-        @Override public long lastModified() { return lastModified; }
-        @SuppressWarnings("resource")
-        @Override public java.nio.channels.FileChannel open() throws java.io.IOException {
-            android.os.ParcelFileDescriptor descriptor = resolver.openFileDescriptor(uri, "r");
-            if (descriptor == null) throw new java.io.IOException("Android could not open " + name + ".");
-            // Closing the channel closes the stream, which closes the descriptor.
-            return new android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).getChannel();
+        job.folder = folder == null ? "" : folder;
+        job.grants.addAll(grants);
+        askForNotifications();
+        try {
+            startTransferService(TransferService.sendIntent(this, job));
+        } catch (RuntimeException notAllowed) {
+            Toast.makeText(this, "Android did not allow the transfer to start: " + valueOr(notAllowed.getMessage(), "try again"), Toast.LENGTH_LONG).show();
+            return;
         }
-    }
-
-    /**
-     * Reads name, size and lastModified (part of the resume key). A document
-     * that cannot be read by position (a pipe from a cloud provider, unknown
-     * size) is copied to the cache first and sent from there.
-     */
-    private ChunkedUploader.Source sourceFor(android.net.Uri uri) throws java.io.IOException {
-        android.content.ContentResolver resolver = getContentResolver();
-        String name = "shared-file";
-        long size = -1, modified = 0;
-        try (android.database.Cursor cursor = resolver.query(uri, null, null, null, null)) {
-            if (cursor != null && cursor.moveToFirst()) {
-                int nameColumn = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
-                int sizeColumn = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE);
-                int modifiedColumn = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED);
-                if (nameColumn >= 0 && cursor.getString(nameColumn) != null) name = cursor.getString(nameColumn);
-                if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) size = cursor.getLong(sizeColumn);
-                if (modifiedColumn >= 0 && !cursor.isNull(modifiedColumn)) modified = cursor.getLong(modifiedColumn);
-            }
-        }
-        long statSize = -1;
-        try (android.os.ParcelFileDescriptor descriptor = resolver.openFileDescriptor(uri, "r")) {
-            if (descriptor != null) statSize = descriptor.getStatSize();
-        }
-        if (statSize >= 0) return new UriSource(resolver, uri, name, statSize, modified);
-        // Not seekable: copy once, then send the copy (still resumable by its key).
-        java.io.File folder = new java.io.File(getCacheDir(), "outgoing");
-        if (!folder.isDirectory() && !folder.mkdirs()) throw new java.io.IOException("Could not prepare " + name + ".");
-        java.io.File copy = new java.io.File(folder, UploadSessions.sessionId(uri + "\n" + size + "\n" + modified) + ".bin");
-        if (!copy.isFile() || (size >= 0 && copy.length() != size)) {
-            try (java.io.InputStream input = resolver.openInputStream(uri);
-                 java.io.FileOutputStream output = new java.io.FileOutputStream(copy)) {
-                if (input == null) throw new java.io.IOException("Android could not open " + name + ".");
-                byte[] buffer = new byte[1024 * 1024];
-                for (int read; (read = input.read(buffer)) != -1; ) output.write(buffer, 0, read);
-            }
-        }
-        final String finalName = name;
-        final long finalModified = modified;
-        return new ChunkedUploader.Source() {
-            @Override public String name() { return finalName; }
-            @Override public long size() { return copy.length(); }
-            @Override public long lastModified() { return finalModified; }
-            @SuppressWarnings("resource")
-            @Override public java.nio.channels.FileChannel open() throws java.io.IOException { return new java.io.FileInputStream(copy).getChannel(); }
-        };
+        showTransferDialog(job.id, "Sending " + job.title() + " to " + label);
     }
 
     private android.app.AlertDialog sendDialog;
+    private String sendDialogJob;
+    private android.widget.ProgressBar sendDialogBar;
+    private TextView sendDialogLine;
 
-    /**
-     * Sends the picked files with ChunkedUploader: probe first (an older
-     * receiver answers 404), small files in one PBB1 batch, big ones as parallel
-     * chunks; progress with MB/s, Cancel, and Retry that resumes.
-     */
-    private void sendToReceiver(List<android.net.Uri> uris, String base, String code, String token, boolean phonePeer, String label) {
-        ChunkedUploader uploader = new ChunkedUploader(base, code, token);
+    /** Progress of a send: bar, size and MB/s, Cancel, and Hide (it keeps going in the notification). */
+    private void showTransferDialog(String jobId, String title) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(12), dp(20), 0);
         android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
+        bar.setIndeterminate(true);
         TextView line = new TextView(this);
         line.setText("Preparing…");
         line.setTextColor(COLOR_INK);
         box.addView(bar, matchWrap());
         box.addView(line, matchWrap());
         if (sendDialog != null) sendDialog.dismiss();
+        sendDialogJob = jobId;
+        sendDialogBar = bar;
+        sendDialogLine = line;
         sendDialog = new android.app.AlertDialog.Builder(this)
-                .setTitle("Sending to " + label)
+                .setTitle(title)
                 .setView(box)
                 .setCancelable(false)
-                .setNegativeButton("Cancel", (dialog, which) -> background.execute(uploader::stop))
+                .setNegativeButton("Cancel", (dialog, which) -> {
+                    try { startService(TransferService.cancelIntent(this, jobId)); }
+                    catch (RuntimeException ignored) { /* the service is gone already */ }
+                })
+                .setPositiveButton("Hide", (dialog, which) ->
+                        Toast.makeText(this, "The transfer continues. Follow it in the notification.", Toast.LENGTH_SHORT).show())
                 .show();
-        android.app.AlertDialog shown = sendDialog;
-        long startedAt = System.nanoTime();
-        phoneUploadQueue.execute(() -> {
-            long[] lastUi = {0};
-            try {
-                boolean resumable = uploader.probe();
-                if (!resumable) {
-                    if (!phonePeer) {
-                        // An older helper has no upload route: keep the old way.
-                        runOnUiThread(() -> {
-                            shown.dismiss();
-                            Toast.makeText(this, "The laptop helper is an older version. The files are in this phone's shared inbox for Edge instead; update the helper for direct sending.", Toast.LENGTH_LONG).show();
-                            for (android.net.Uri uri : uris) savePhoneFileForLaptop(uri);
-                        });
-                        return;
-                    }
-                }
-                List<ChunkedUploader.Source> sources = new ArrayList<>();
-                long total = 0;
-                for (android.net.Uri uri : uris) { ChunkedUploader.Source source = sourceFor(uri); sources.add(source); total += source.size(); }
-                final long grand = total;
-                long[] finished = {0};
-                ChunkedUploader.Progress progress = (done, ignoredTotal) -> {
-                    long now = System.nanoTime();
-                    if (now - lastUi[0] < 250_000_000L && finished[0] + done < grand) return;
-                    lastUi[0] = now;
-                    long all = Math.min(grand, finished[0] + done);
-                    double seconds = Math.max(0.001, (now - startedAt) / 1e9);
-                    String text = String.format(java.util.Locale.ROOT, "%s of %s · %.1f MB/s",
-                            android.text.format.Formatter.formatShortFileSize(this, all),
-                            android.text.format.Formatter.formatShortFileSize(this, grand), all / 1e6 / seconds);
-                    runOnUiThread(() -> { bar.setProgress(grand == 0 ? 1000 : (int) (all * 1000 / grand)); line.setText(text); });
-                };
-                boolean legacy = !resumable;
-                // Small files together in one batch (current receivers only).
-                List<ChunkedUploader.Source> small = new ArrayList<>(), large = new ArrayList<>();
-                for (ChunkedUploader.Source source : sources) (source.size() <= TransferPlan.SMALL_FILE ? small : large).add(source);
-                if (!legacy && small.size() > 1) {
-                    List<String> paths = new ArrayList<>();
-                    Set<String> used = new HashSet<>();
-                    for (ChunkedUploader.Source source : small) {
-                        String name = UploadSessions.safeName(source.name()), candidate = name;
-                        for (int n = 2; !used.add(candidate.toLowerCase(java.util.Locale.ROOT)); n++) candidate = n + "-" + name;
-                        paths.add(candidate);
-                    }
-                    long smallBytes = 0;
-                    for (ChunkedUploader.Source source : small) smallBytes += source.size();
-                    final long batchBytes = smallBytes;
-                    uploader.uploadBatchSources(small, paths, (done, length) -> progress.update(Math.min(batchBytes, done), grand));
-                    finished[0] += smallBytes;
-                    small.clear();
-                }
-                large.addAll(0, small);
-                for (ChunkedUploader.Source source : large) {
-                    runOnUiThread(() -> shown.setTitle("Sending " + source.name()));
-                    if (legacy) uploader.uploadLegacy(source, progress);
-                    else uploader.send(source, "", progress, phonePeer);
-                    finished[0] += source.size();
-                }
-                double seconds = Math.max(0.001, (System.nanoTime() - startedAt) / 1e9);
-                String done = String.format(java.util.Locale.ROOT, "Sent %d file%s to %s (%.1f MB/s).",
-                        sources.size(), sources.size() == 1 ? "" : "s", label, grand / 1e6 / seconds);
-                ChatStore.append(this, done, "phone");
-                runOnUiThread(() -> { shown.dismiss(); Toast.makeText(this, done, Toast.LENGTH_LONG).show(); });
-            } catch (Exception error) {
-                boolean cancelled = uploader.stopped();
-                String message = cancelled ? "Cancelled. Send the same files again to continue where they stopped."
-                        : (error.getMessage() == null ? "The transfer stopped." : error.getMessage());
-                runOnUiThread(() -> {
-                    shown.dismiss();
-                    if (isFinishing()) return;
-                    android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(this)
-                            .setTitle(cancelled ? "Transfer cancelled" : "Transfer stopped")
-                            .setMessage(message)
-                            .setNegativeButton("Close", null);
-                    // Same files, same keys: the receiver reports what it has, so this resumes.
-                    builder.setPositiveButton(cancelled ? "Resume" : "Retry (resumes)",
-                            (dialog, which) -> sendToReceiver(uris, base, code, token, phonePeer, label));
-                    builder.show();
-                });
-            }
-        });
+        TransferStatus.Snapshot last = TransferStatus.last();
+        if (last != null && jobId.equals(last.jobId) && last.running()) onTransferStatus(last);
     }
+
+    private final TransferStatus.Listener transferListener = snapshot -> runOnUiThread(() -> onTransferStatus(snapshot));
+
+    /** Every TransferService update: the send dialog, the laptop list's download marks, results. */
+    private void onTransferStatus(TransferStatus.Snapshot status) {
+        if (isFinishing() || isDestroyed()) return;
+        boolean running = status.running();
+        if (TransferJob.DOWNLOAD.equals(status.kind)) {
+            if (running) laptopDownloadsInProgress.add(status.url);
+            else {
+                laptopDownloadsInProgress.remove(status.url);
+                if (TransferJob.DONE.equals(status.state)) laptopDownloadsComplete.add(status.url);
+            }
+            if (laptopFileAdapter != null) laptopFileAdapter.notifyDataSetChanged();
+            if (edgeAdapter != null) edgeAdapter.notifyDataSetChanged();
+            if (!running && !status.message.isEmpty() && !status.message.equals(lastTransferMessage)) {
+                lastTransferMessage = status.message;
+                Toast.makeText(this, status.message, Toast.LENGTH_LONG).show();
+                if (TransferJob.DONE.equals(status.state)) showTab(3);
+            }
+            return;
+        }
+        boolean mine = status.jobId.equals(sendDialogJob) && sendDialog != null && sendDialog.isShowing();
+        if (running) {
+            if (mine) {
+                sendDialogBar.setIndeterminate(status.total <= 0);
+                if (status.total > 0) sendDialogBar.setProgress((int) Math.min(1000, status.done * 1000 / status.total));
+                sendDialogLine.setText(TransferService.progressText(status.done, status.total, status.bytesPerSecond));
+            }
+            return;
+        }
+        if (mine) { sendDialog.dismiss(); sendDialog = null; }
+        if (status.message.isEmpty() || status.message.equals(lastTransferMessage)) return;
+        lastTransferMessage = status.message;
+        if (TransferJob.DONE.equals(status.state) || TransferJob.PAUSED.equals(status.state)) {
+            Toast.makeText(this, status.message, Toast.LENGTH_LONG).show();
+            return;
+        }
+        boolean cancelled = TransferJob.CANCELLED.equals(status.state);
+        String jobId = status.jobId;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(cancelled ? "Transfer cancelled" : "Transfer stopped")
+                .setMessage(status.message)
+                .setNegativeButton("Close", null)
+                // Same job: finished files are skipped and the receiver reports what it has, so this resumes.
+                .setPositiveButton(cancelled ? "Resume" : "Retry (resumes)", (dialog, which) -> {
+                    try {
+                        startTransferService(TransferService.resumeIntent(this, jobId));
+                        showTransferDialog(jobId, "Sending " + status.title + " to " + status.label);
+                    } catch (RuntimeException notAllowed) {
+                        Toast.makeText(this, valueOr(notAllowed.getMessage(), "Could not resume."), Toast.LENGTH_LONG).show();
+                    }
+                })
+                .show();
+    }
+
+    private String lastTransferMessage;
 
     private void savePhoneFileForLaptop(android.net.Uri uri) {
         phoneUploadQueue.execute(() -> {

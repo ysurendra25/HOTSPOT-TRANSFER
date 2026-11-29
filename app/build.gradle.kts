@@ -117,6 +117,8 @@ dependencies {
     implementation("io.github.webrtc-sdk:android:150.7871.04")
     implementation("dev.ffmpegkit-maintained:ffmpeg-kit-video:8.1.7")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // ServiceCompat.startForeground with a service type (TransferService).
+    implementation("androidx.core:core:1.13.1")
     testImplementation("junit:junit:4.13.2")
     // A real org.json on the unit-test classpath: the Android stub throws unless mocked.
     testImplementation("org.json:json:20240303")

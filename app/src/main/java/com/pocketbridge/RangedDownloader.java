@@ -68,6 +68,9 @@ final class RangedDownloader {
     private final Progress progress;
     private int maxConnections = TransferPlan.MAX_CONNECTIONS;
     private final AtomicLong fetched = new AtomicLong();
+    private volatile boolean stopped;
+    private final java.util.Set<HttpURLConnection> active =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
 
     /**
      * @param part         stable partial file (the same name on every attempt, so it resumes)
@@ -87,6 +90,24 @@ final class RangedDownloader {
     }
 
     File manifestFile() { return manifestFile; }
+
+    /**
+     * Stops the download now (Cancel, or the service being stopped): open
+     * connections are closed and download() throws. The part file and its
+     * manifest stay, so the next download() of the same file resumes.
+     */
+    void stop() {
+        stopped = true;
+        for (HttpURLConnection connection : active) {
+            try { connection.disconnect(); } catch (RuntimeException ignored) { /* already closed */ }
+        }
+    }
+
+    boolean stopped() { return stopped; }
+
+    private void checkStopped() throws IOException {
+        if (stopped) throw new java.io.InterruptedIOException("Download cancelled.");
+    }
 
     /** Thrown when the size differs from the listing: the caller should reload its list. */
     static final class SizeChanged extends IOException {
@@ -117,7 +138,10 @@ final class RangedDownloader {
     }
 
     private HttpURLConnection open(String range, String ifRange) throws IOException {
+        checkStopped();
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        active.add(connection);
+        if (stopped) { active.remove(connection); throw new java.io.InterruptedIOException("Download cancelled."); }
         connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
         connection.setReadTimeout(READ_TIMEOUT_MS);
         connection.setUseCaches(false);
@@ -166,7 +190,7 @@ final class RangedDownloader {
             try (InputStream drain = probe.getInputStream()) { while (drain.read() >= 0) { /* one byte */ } }
             return ranged(total, validator, restarts);
         } finally {
-            if (probeOpen) probe.disconnect();
+            if (probeOpen) { active.remove(probe); probe.disconnect(); }
         }
     }
 
@@ -194,6 +218,7 @@ final class RangedDownloader {
             byte[] bytes = buffer.array();
             int read;
             while ((read = input.read(bytes)) != -1) {
+                checkStopped();
                 if (total >= 0 && copied + read > total) throw new IOException("The other side sent more bytes than the file size.");
                 ByteBuffer slice = ByteBuffer.wrap(bytes, 0, read);
                 long at = copied;
@@ -210,6 +235,7 @@ final class RangedDownloader {
             throw failure;
         } finally {
             BufferPool.HEAP.release(buffer);
+            active.remove(connection);
             connection.disconnect();
         }
         return new Result(part, copied, false, false, restarts, fetched.get());
@@ -318,6 +344,7 @@ final class RangedDownloader {
         for (int i = 0; i < concurrency.current(); i++) threads.add(startWorker(job, chunk));
         long windowStart = System.nanoTime();
         while (true) {
+            if (stopped) job.fail(new java.io.InterruptedIOException("Download cancelled."));
             synchronized (job) {
                 if (job.failure.get() != null || job.finished()) break;
                 try { job.wait(250); } catch (InterruptedException interrupted) {
@@ -384,7 +411,7 @@ final class RangedDownloader {
     private void fetchWithRetries(Job job, long start, long end) throws IOException {
         long[] cursor = {start};
         IOException last = null;
-        for (int attempt = 0; attempt <= RETRIES_PER_CHUNK && job.failure.get() == null; attempt++) {
+        for (int attempt = 0; attempt <= RETRIES_PER_CHUNK && job.failure.get() == null && !stopped; attempt++) {
             try {
                 fetch(job, cursor, end);
                 if (cursor[0] >= end) return;
@@ -445,6 +472,7 @@ final class RangedDownloader {
             }
         } finally {
             BufferPool.HEAP.release(buffer);
+            active.remove(connection);
             connection.disconnect();
         }
     }

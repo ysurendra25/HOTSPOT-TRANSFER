@@ -17,6 +17,13 @@ final class LaptopFileTransfer {
 
     static File download(Context context, String url, File inbox, String requestedName, long listedSize,
                          DownloadPublisher.Progress progress) throws IOException {
+        return download(context, url, inbox, requestedName, listedSize, progress, null);
+    }
+
+    /** @param started receives the downloader before it starts, so a caller can stop() it (Cancel). */
+    static File download(Context context, String url, File inbox, String requestedName, long listedSize,
+                         DownloadPublisher.Progress progress,
+                         java.util.function.Consumer<RangedDownloader> started) throws IOException {
         if (!inbox.exists() && !inbox.mkdirs()) throw new IOException("Could not create the phone's receive folder.");
         String name = safeName(requestedName);
         // A stable, hidden partial name: trying the same file again resumes it
@@ -24,6 +31,7 @@ final class LaptopFileTransfer {
         File partial = partialFile(inbox, url, listedSize, name);
         RangedDownloader downloader = new RangedDownloader(url, partial, listedSize,
                 progress == null ? null : progress::update);
+        if (started != null) started.accept(downloader);
         if (listedSize > 0 && !partial.isFile()) prepareStorage(context, inbox, listedSize);
         RangedDownloader.Result result;
         try {
