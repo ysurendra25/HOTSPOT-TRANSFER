@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
+<!-- Installable when opened on a secure origin (see docs/EDGE_INSTALL.md). PocketBridge
+     Desktop swaps this link for its own manifest when it proxies the page. -->
+<link rel="manifest" href="/manifest.webmanifest" data-pb-manifest>
+<meta name="theme-color" content="#0E8469">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <title>PocketBridge · Local share</title>
 <style>
   :root{
@@ -476,6 +481,22 @@
 
 <script>
   const TOKEN = "__POCKETBRIDGE_TOKEN__";
+  // The phone's own address. Opened on the phone's address this is just
+  // location.origin; through PocketBridge Desktop (http://127.0.0.1:7071) the
+  // page is proxied and Desktop injects window.PB_PHONE_ORIGIN with the phone's
+  // real http://<ip>:<port>, which links for other windows must use.
+  const PHONE_ORIGIN = (function pbPhoneOrigin() {
+    const injected = window.PB_PHONE_ORIGIN;
+    if (typeof injected === 'string' && /^https?:\/\/[A-Za-z0-9.\-]+(:\d{1,5})?$/.test(injected)) return injected;
+    if (typeof injected === 'string' && /^https?:\/\/\[[0-9A-Fa-f:.]+\](:\d{1,5})?$/.test(injected)) return injected;
+    return location.origin;
+  })();
+  // Install app: a service worker of the phone's own (never caches /api/ or media).
+  // Desktop registers its own worker for the proxied page, so this one stays out
+  // there. Browsers only allow it on secure origins (localhost or https).
+  if (!window.PB_DESKTOP && 'serviceWorker' in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register('/sw.js', {scope: '/'}).catch(() => {});
+  }
   const CODE_KEY = 'pocketbridge_code';
   let code = '';
   let currentKind = 'all';
@@ -528,7 +549,7 @@
     details.open = true;
     const link = document.getElementById('offlineWorkspace');
     const address = new URL('/offline-' + feature, 'http://127.0.0.1:' + port);
-    address.hash = new URLSearchParams({phone:location.origin});
+    address.hash = new URLSearchParams({phone:PHONE_ORIGIN});
     link.href = address.href;
     link.hidden = false;
     link.textContent = 'Open offline ' + feature + ' workspace';

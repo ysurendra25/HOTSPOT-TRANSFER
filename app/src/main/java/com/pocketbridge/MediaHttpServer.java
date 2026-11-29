@@ -353,6 +353,13 @@ final class MediaHttpServer {
                 respond(output, 200, "text/html; charset=utf-8", page(false), "Cache-Control: no-store\r\n");
                 return true;
             }
+            // Install app (PWA): manifest, service worker and icons, no data, no code needed.
+            if ((path.equals("/manifest.webmanifest") || path.equals("/sw.js") || path.equals("/icon-192.png")
+                    || path.equals("/icon-512.png") || path.equals("/icon-maskable-512.png"))
+                    && (method.equals("GET") || method.equals("HEAD"))) {
+                servePwaAsset(output, method, path);
+                return true;
+            }
             // Old links that embedded the long token keep working.
             if (path.startsWith("/share/")) {
                 String requestToken = path.substring("/share/".length());
@@ -789,6 +796,31 @@ final class MediaHttpServer {
             respond(output, 404, "text/plain; charset=utf-8", "Not found", null);
         }
         return true;
+    }
+
+    /** Content type of each install (PWA) file in assets/www. */
+    static String pwaAssetType(String path) {
+        switch (path) {
+            case "/manifest.webmanifest": return "application/manifest+json";
+            case "/sw.js": return "text/javascript; charset=utf-8";
+            case "/icon-192.png": case "/icon-512.png": case "/icon-maskable-512.png": return "image/png";
+            default: return null;
+        }
+    }
+
+    /**
+     * The manifest and the service worker are revalidated on every load (no-cache),
+     * so an app update reaches an installed page; icons may be kept a day. The
+     * worker's scope is the whole page (it is served from /).
+     */
+    private void servePwaAsset(BufferedOutputStream output, String method, String path) throws Exception {
+        String type = pwaAssetType(path);
+        byte[] data;
+        try (InputStream asset = context.getAssets().open("www" + path)) { data = readAll(asset); }
+        String cache = type.startsWith("image/") ? "Cache-Control: public, max-age=86400\r\n" : "Cache-Control: no-cache\r\n";
+        writeHead(output, 200, type, data.length, cache, null);
+        if (method.equals("GET")) output.write(data);
+        output.flush();
     }
 
     /**

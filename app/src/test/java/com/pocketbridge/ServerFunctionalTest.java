@@ -64,6 +64,35 @@ public class ServerFunctionalTest {
         }
     }
 
+    @Test public void installFilesAreServedWithoutTheCodeAndThePageLinksThem() throws Exception {
+        Response page = send("GET", "/", null, null);
+        assertTrue(page.body.contains("<link rel=\"manifest\" href=\"/manifest.webmanifest\""));
+        assertTrue(page.body.contains("navigator.serviceWorker.register('/sw.js'"));
+        Response manifest = send("GET", "/manifest.webmanifest", null, null);
+        assertEquals(200, manifest.status);
+        org.json.JSONObject json = new org.json.JSONObject(manifest.body);
+        assertEquals("/", json.getString("start_url"));
+        assertEquals("standalone", json.getString("display"));
+        Response worker = send("GET", "/sw.js", null, null);
+        assertEquals(200, worker.status);
+        assertTrue(worker.body.contains("url.pathname.startsWith('/api/')"));
+        assertFalse(worker.body.contains("caches.open"));
+        HttpURLConnection icon = (HttpURLConnection) new URL(BASE + "/icon-192.png").openConnection();
+        try {
+            assertEquals(200, icon.getResponseCode());
+            assertEquals("image/png", icon.getContentType());
+            assertEquals(0x89, icon.getInputStream().read());
+        } finally {
+            icon.disconnect();
+        }
+        String head = rawGet("/sw.js", "http://192.168.43.2");
+        assertTrue(head.contains("Content-Type: text/javascript"));
+        assertTrue(head.contains("Cache-Control: no-cache"));
+        assertTrue(rawGet("/manifest.webmanifest", "http://192.168.43.2").contains("Content-Type: application/manifest+json"));
+        // Nothing else under / is served without the code.
+        assertEquals(403, send("GET", "/api/files?kind=all", null, null).status);
+    }
+
     @Test public void laptopScreenPageAndSignalingUseActivePairing() throws Exception {
         MediaHttpServer.setLaptopHelperLink("http://192.168.1.20:7654/?t=helpersecret");
         Response launch = send("GET", "/laptop-cast.js", null, null);

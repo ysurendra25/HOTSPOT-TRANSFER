@@ -173,9 +173,51 @@ def main():
         if marker not in qr_html:
             problems += fail("QR share page is missing " + marker)
 
+    # 4a-2: installable phone page (manifest + service worker served by the phone)
+    # and the phone origin Desktop injects when it proxies the page.
+    problems += check_install(html, server)
+
     if problems == 0:
         print("OK: " + str(len(requested)) + " routes, " + str(len(ids_used)) + " element ids and the script all check out")
     return 1 if problems else 0
+
+
+
+def check_install(html, server):
+    import json
+    problems = 0
+    www = ROOT / "app/src/main/assets/www"
+    for marker in ('<link rel="manifest" href="/manifest.webmanifest" data-pb-manifest>',
+                   "navigator.serviceWorker.register('/sw.js', {scope: '/'})",
+                   "!window.PB_DESKTOP", "window.isSecureContext",
+                   "window.PB_PHONE_ORIGIN", "{phone:PHONE_ORIGIN}"):
+        if marker not in html:
+            problems += fail("phone page is missing " + marker)
+    if "{phone:location.origin}" in html:
+        problems += fail("the offline workspace link must use PHONE_ORIGIN, not location.origin (breaks through Desktop)")
+    for route in ("/manifest.webmanifest", "/sw.js", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"):
+        if 'path.equals("' + route + '")' not in server:
+            problems += fail("the phone server does not serve " + route)
+        if not (www / route.lstrip("/")).is_file():
+            problems += fail("assets/www is missing " + route)
+    try:
+        manifest = json.loads((www / "manifest.webmanifest").read_text(encoding="utf-8"))
+        for key in ("name", "start_url", "display", "icons"):
+            if key not in manifest:
+                problems += fail("manifest.webmanifest has no " + key)
+        for icon in manifest.get("icons", []):
+            if not (www / icon["src"].lstrip("/")).is_file():
+                problems += fail("manifest icon " + icon["src"] + " is not in assets/www")
+    except (OSError, ValueError) as error:
+        problems += fail("manifest.webmanifest does not parse: " + str(error))
+    sw = (www / "sw.js").read_text(encoding="utf-8")
+    for marker in ("function pbSwHandles", "url.pathname.startsWith('/api/')", "mode !== 'navigate'"):
+        if marker not in sw:
+            problems += fail("sw.js is missing " + marker)
+    for forbidden in ("cache.put", "caches.open", ".addAll("):
+        if forbidden in sw:
+            problems += fail("sw.js must not cache anything (" + forbidden + ")")
+    return problems
 
 
 if __name__ == "__main__":

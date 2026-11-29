@@ -424,7 +424,8 @@ func TestDesktopProxyRewritesPhonePage(t *testing.T) {
 	if res.StatusCode != 200 {
 		t.Fatalf("page: %d", res.StatusCode)
 	}
-	for _, want := range []string{`<link rel="manifest" href="/_desktop/phone.webmanifest">`, `localStorage.setItem("pocketbridge_code","123456")`, `serviceWorker.register('/_desktop/sw.js',{scope:'/'})`} {
+	for _, want := range []string{`<link rel="manifest" href="/_desktop/phone.webmanifest">`, `localStorage.setItem("pocketbridge_code","123456")`, `serviceWorker.register('/_desktop/sw.js',{scope:'/'})`,
+		`window.PB_DESKTOP=1;`, `window.PB_PHONE_ORIGIN="` + r.app.phoneBase(r.app.prefs.Phone) + `"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("page lacks %s:\n%s", want, body)
 		}
@@ -656,8 +657,24 @@ func TestDesktopPhoneCandidates(t *testing.T) {
 	}
 }
 
+func TestInjectPhonePageReplacesOwnManifest(t *testing.T) {
+	page := `<html><head><link rel="manifest" href="/manifest.webmanifest" data-pb-manifest></head><body></body></html>`
+	out := string(injectPhonePage([]byte(page), "123456", "http://192.168.43.1:43117"))
+	if strings.Contains(out, `href="/manifest.webmanifest"`) || strings.Count(out, `rel="manifest"`) != 1 {
+		t.Fatalf("phone manifest not replaced: %s", out)
+	}
+	if !strings.Contains(out, `window.PB_PHONE_ORIGIN="http://192.168.43.1:43117"`) {
+		t.Fatalf("phone origin missing: %s", out)
+	}
+	// A hostile value cannot close the script.
+	out = string(injectPhonePage([]byte(page), "1", `http://x</script><script>alert(1)`))
+	if strings.Contains(out, "</script><script>alert") {
+		t.Fatalf("origin not escaped: %s", out)
+	}
+}
+
 func TestInjectPhonePageWithoutHead(t *testing.T) {
-	out := string(injectPhonePage([]byte("<p>x</p>"), `1"2`))
+	out := string(injectPhonePage([]byte("<p>x</p>"), `1"2`, "http://192.168.43.1:43117"))
 	if !strings.HasPrefix(out, `<link rel="manifest"`) || !strings.Contains(out, `"1\"2"`) {
 		t.Fatalf("%s", out)
 	}

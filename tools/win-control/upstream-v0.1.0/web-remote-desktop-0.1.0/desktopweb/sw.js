@@ -4,11 +4,23 @@
 // A page load that fails (app not running, phone away) gets a short offline
 // page instead of the browser's error.
 'use strict';
-self.addEventListener('install', (event) => { self.skipWaiting(); });
-self.addEventListener('activate', (event) => { event.waitUntil(self.clients.claim()); });
-self.addEventListener('fetch', (event) => {
+if (typeof self !== 'undefined' && typeof self.addEventListener === 'function') {
+  self.addEventListener('install', (event) => { self.skipWaiting(); });
+  self.addEventListener('activate', (event) => { event.waitUntil(self.clients.claim()); });
+}
+// Only page navigations go through this worker. /api/* (media, downloads,
+// file lists, chat, uploads) always goes straight to the network: a download
+// link is a navigation too, and it must never get the offline page or a cache.
+function pbSwHandles(url, mode, method) {
+  if (method !== 'GET' || mode !== 'navigate') return false;
+  return !url.pathname.startsWith('/api/');
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = { pbSwHandles };
+if (typeof self !== 'undefined' && typeof self.addEventListener === 'function') self.addEventListener('fetch', (event) => {
   const req = event.request;
-  if (req.mode !== 'navigate') return;
+  let url;
+  try { url = new URL(req.url); } catch (_) { return; }
+  if (!pbSwHandles(url, req.mode, req.method)) return;
   event.respondWith(fetch(req).catch(() => new Response(
     '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<title>PocketBridge</title><body style="background:#0b1418;color:#e7f4f2;font:16px Segoe UI,system-ui;padding:32px">' +

@@ -679,8 +679,8 @@ func (a *desktopApp) rewritePhoneResponse(res *http.Response) error {
 	if err != nil {
 		return err
 	}
-	_, code := a.paired()
-	body = injectPhonePage(body, code)
+	host, code := a.paired()
+	body = injectPhonePage(body, code, a.phoneBase(host))
 	res.Body = io.NopCloser(bytes.NewReader(body))
 	res.ContentLength = int64(len(body))
 	h.Set("Content-Length", strconv.Itoa(len(body)))
@@ -689,16 +689,27 @@ func (a *desktopApp) rewritePhoneResponse(res *http.Response) error {
 
 var headClose = regexp.MustCompile(`(?i)</head>`)
 
+// phoneOwnManifest is the phone page's own manifest link (www/index.html),
+// used when the page is opened at the phone's address. Through Desktop the
+// desktop manifest replaces it, so the browser sees exactly one.
+var phoneOwnManifest = regexp.MustCompile(`<link rel="manifest" href="/manifest\.webmanifest"[^>]*>`)
+
 // injectPhonePage adds, before </head>: the install manifest, the service
-// worker and the paired code in the page's own localStorage key, so the
-// phone page opens unlocked on this laptop.
-func injectPhonePage(page []byte, code string) []byte {
+// worker, the paired code in the page's own localStorage key (so the phone
+// page opens unlocked on this laptop), and window.PB_DESKTOP plus
+// window.PB_PHONE_ORIGIN, the phone's real address: links the page builds for
+// other windows (the offline workspaces) must point at the phone, not at
+// 127.0.0.1:7071. The page skips its own service worker when PB_DESKTOP is set.
+func injectPhonePage(page []byte, code, phoneOrigin string) []byte {
 	codeJSON, _ := json.Marshal(code)
 	keyJSON, _ := json.Marshal(phoneCodeKey)
+	originJSON, _ := json.Marshal(phoneOrigin)
+	page = phoneOwnManifest.ReplaceAll(page, nil)
 	snippet := `<link rel="manifest" href="/_desktop/phone.webmanifest">` +
 		`<meta name="theme-color" content="#0E8469">` +
 		`<link rel="icon" href="/_desktop/favicon.ico">` +
-		`<script>try{localStorage.setItem(` + string(keyJSON) + `,` + string(codeJSON) + `)}catch(e){}` +
+		`<script>window.PB_DESKTOP=1;window.PB_PHONE_ORIGIN=` + string(originJSON) + `;` +
+		`try{localStorage.setItem(` + string(keyJSON) + `,` + string(codeJSON) + `)}catch(e){}` +
 		`if('serviceWorker' in navigator)navigator.serviceWorker.register('/_desktop/sw.js',{scope:'/'}).catch(function(){});</script>`
 	loc := headClose.FindIndex(page)
 	if loc == nil {
