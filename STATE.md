@@ -154,6 +154,48 @@ Never touch `main`, tags or releases from this branch.
 - docs/TRANSFER_ENGINE.md (protocol, endpoints, back-compat, resume format, migration) and
   docs/TRANSFER_BENCHMARKS.md (loopback, 2 CPUs, numbers).
 
+## Phase 4a-1 (done): PocketBridge Desktop, the installable Windows app
+- Desktop mode of the helper package (tools/win-control/upstream-v0.1.0/web-remote-desktop-0.1.0):
+  `-X main.appMode=desktop` or `--desktop`. desktop.go (portable core), desktop_windows.go (tray, WebView2,
+  Edge, registry, AUMID, COM shortcut stamp, firewall), desktop_other.go (stand-ins), desktopweb/ (page,
+  desktop.js, manifest.webmanifest, phone.webmanifest, sw.js, icons). main.go split into openHelper /
+  serveHelper / runHelper; dataDir() = exe folder (portable) or %LOCALAPPDATA%\PocketBridgeDesktop (desktop).
+- Helper stays on :7070. Control server 127.0.0.1:7071: loopback peers + exact Host (127.0.0.1/localhost/[::1]:7071);
+  /_desktop/api/* needs X-PB-Desktop: 1 and JSON on non-GET. APIs: state, pair (/api/session code check, 403/429
+  mapped), find (saved phone, then all private /24 addresses, .1/.254 first, /health on 43117, 48 at a time),
+  ping, prefs (keepWifi, forget), laptop-power, laptop-airplane on/off/cycle with keep-Wi-Fi (radios script can
+  skip WiFi), phone-airplane cycle/on/off (phone /api/airplane + hotspot rejoin), open phone/screen/camera/files/
+  desktop, autostart, keep-awake, firewall (one UAC netsh rule, profile any), helper-qr.png, show, quit.
+- All other paths reverse-proxy to the paired phone: paired code replaces any `code` (token requests untouched),
+  Cookie/Referer/X-PB-Desktop dropped, Origin rewritten, phone ACAO/Set-Cookie stripped, cross-site writes refused
+  (Origin / Sec-Fetch-Site), FlushInterval -1. "/" gets the phone manifest, the service worker (scope /) and the
+  code in localStorage['pocketbridge_code'] so the page opens unlocked and Edge offers Install app.
+- Windows: control window = WebView2 (jchv/go-webview2) in a `--window` child process (exit 3 or an early failure
+  -> Edge --app window from then on); phone page / screen / camera open in Edge --app windows (default profile);
+  offline-screen and offline-camera now prefill the code from the URL fragment. Tray (fyne.io/systray): open,
+  phone page, phone/laptop airplane cycle, screen, camera, lock, Start with Windows (checkbox), quit; click opens.
+  AUMID PocketBridge.Desktop (SetCurrentProcessExplicitAppUserModelID + `--stamp-shortcut <lnk>` via IShellLink/
+  IPropertyStore). Autostart: HKCU Run "PocketBridge Desktop" = "<exe>" --hidden. Single instance on :7071
+  (second start -> /_desktop/api/show). `--quit` exits 0 if it stopped a copy, 5 if none.
+- tools/desktop: make-icons.py (from the launcher icon), icon.ico, winres.json (0.7.0.1, per-monitor-v2 manifest,
+  common controls v6), installer.nsi (per user, Start menu + optional desktop shortcut, autostart checkbox,
+  uninstaller, upgrade in place keeping choices, quits/kills the running copy, silent upgrade relaunches it, arm64
+  refuses non-ARM64, x64 refuses 32-bit), build-desktop.sh (x64+arm64 setup + zip, bundles WebView2Loader.dll in
+  both), README.txt (shipped), README.md (dev).
+- release.yml: windows-desktop job (ubuntu, apt nsis, go-winres v0.3.3, version check vs versionName/helperVersion/
+  winres.json, vet linux+windows amd64/arm64, go test, build); publish needs it; SHA256SUMS covers *.apk *.zip *.exe
+  and fails if the universal APK or any of the four desktop assets is missing.
+- tools/win-control/dist/pc-remote.exe removed, dist/ ignored. app/build.gradle.kts: helper inputs include desktopweb/**.
+- TwinDesk (GPL-3.0) used for ideas only; PocketBridge is Apache-2.0, so no TwinDesk code was copied
+  (THIRD_PARTY_NOTICES.md says so). New notices + THIRD_PARTY_LICENSES: go-webview2 (MIT), go-winloader (ISC),
+  WebView2Loader.dll (Microsoft BSD-style), systray (Apache-2.0), NSIS stub (zlib).
+- Tests: desktop_test.go (20 tests: Host check, header/JSON rule, pages + CSP + SW scope + manifests, unpaired proxy,
+  pairing + saved prefs, find, code injection, page rewrite, cross-site refusal, streaming, phone down, phone/laptop
+  airplane, power, open windows, settings, args, address validation, candidates). go vet linux + windows amd64/arm64,
+  go test, Windows test binary compiles. Nothing was run on Windows: tray, WebView2, shortcut stamping, registry,
+  firewall and the installer are untested on a real PC.
+- Built locally (not committed): PocketBridge-Desktop-0.7.0.1-win-{x64,arm64}-setup.exe / .zip.
+
 ## Build environment notes (sandbox, not committed)
 - The sandbox is aarch64: Temurin JDK 17 aarch64 in /tmp/jdk, Go 1.26 arm64 in /tmp/go (the helper is
   built during preBuild), Android SDK in /tmp/sdk (platforms 35/36, build-tools 35/36, via sdkmanager),
@@ -166,16 +208,23 @@ Never touch `main`, tags or releases from this branch.
   Conscrypt OFF, and the mirror as Robolectric's repo (android-all is downloaded once, not offline).
 - Long Gradle runs: start them detached (`setsid nohup /tmp/test-x86.sh ... &`) and poll /tmp/test.rc; a full
   test + lint + assemble chain is in /tmp/full.sh (logs /tmp/full-*.log, rc /tmp/full-*.rc).
+- 4a-1 run rebuilt only what it needed: Go 1.27.4 arm64 in /tmp/go, /tmp/env.sh (PATH, GOPATH=/tmp/gopath,
+  GOFLAGS=-mod=mod, GOTOOLCHAIN=local), NSIS 3.11 from Debian trixie debs (nsis_3.11-1_arm64 + nsis-common)
+  extracted to /tmp/nsisroot with the /tmp/makensis wrapper (sets NSISDIR), go-winres v0.3.3 in /tmp/gopath/bin.
+  Go reaches the network through HTTPS_PROXY directly; the fwdproxy/JDK/SDK were not rebuilt (no Android work).
 - /tmp/env.sh, /tmp/build.sh <tasks> (log /tmp/build.log, rc /tmp/build.rc), /tmp/test-x86.sh [--tests X]
   (log /tmp/test.log, rc /tmp/test.rc). gradlew is not executable on this file system: run `bash ./gradlew`.
 
 ## Next
-- 3a, 3b: done (above).
-- 4: installable Windows desktop app, full line-by-line review, release, Drive upload.
-  Carry-overs from 3b to look at in 4: move app sends into a foreground service so a long send survives the
-  activity; device tests over a real hotspot (parallel vs single stream on Wi-Fi); the app's "Send folder"
-  (ACTION_OPEN_DOCUMENT_TREE) is not wired (the Edge page has it); a "Download from laptop" path in the app
-  already uses RangedDownloader (3a).
+- 4a-2: Android TransferService (foreground service, foregroundServiceType dataSync) so long sends survive the
+  activity; the app's "Send folder" button (ACTION_OPEN_DOCUMENT_TREE / SAF); make the phone's Edge page an
+  installable PWA when opened directly on the phone's address (manifest + service worker served by MediaHttpServer;
+  the desktop proxy already does this for http://127.0.0.1:7071/).
+- 4b: full line-by-line review (include the 4a-1 Windows code: COM vtable calls, WebView2 child, NSIS script,
+  first run on a real Windows 10/11 x64 and ARM64 PC: tray, AUMID grouping, autostart, upgrade over 0.7.0.1).
+- 4c: release (tag only then) + Google Drive upload.
+- Carry-overs: device tests over a real hotspot (parallel vs single stream on Wi-Fi); "Download from laptop" in
+  the app already uses RangedDownloader (3a).
 
 ## Known test notes
 - tools/test-edge-presentation.mjs launches msedge.exe and only runs on Windows (fails in the sandbox

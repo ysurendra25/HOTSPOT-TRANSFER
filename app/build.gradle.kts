@@ -16,7 +16,7 @@ val helperExecutable = layout.buildDirectory.file("windowsHelper/PocketBridge-Wi
 val helperAssets = layout.buildDirectory.dir("generated/windowsHelperAssets")
 val compileWindowsHelper by tasks.registering(Exec::class) {
     inputs.files(fileTree(helperSource) {
-        include("*.go", "go.mod", "go.sum", "web/**")
+        include("*.go", "go.mod", "go.sum", "web/**", "desktopweb/**")
         exclude("*_test.go")
     }).withPathSensitivity(PathSensitivity.RELATIVE)
     outputs.file(helperExecutable)
