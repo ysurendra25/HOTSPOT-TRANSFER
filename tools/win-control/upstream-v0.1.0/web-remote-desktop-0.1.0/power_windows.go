@@ -20,6 +20,7 @@ var (
 	exitWindowsEx     = powerUser32.NewProc("ExitWindowsEx")
 	powerPowrProf     = syscall.NewLazyDLL("powrprof.dll")
 	setSuspendState   = powerPowrProf.NewProc("SetSuspendState")
+	callNtPowerInfo   = powerPowrProf.NewProc("CallNtPowerInformation")
 	powerKernel32     = syscall.NewLazyDLL("kernel32.dll")
 	powerSetExecState = powerKernel32.NewProc("SetThreadExecutionState")
 )
@@ -75,6 +76,24 @@ func runHidden(exe string, args ...string) error {
 	return nil
 }
 
+// systemPowerCapabilitiesLevel is POWER_INFORMATION_LEVEL SystemPowerCapabilities.
+const systemPowerCapabilitiesLevel = 4
+
+// sleepMethodNow asks Windows whether this machine uses Modern Standby
+// (SYSTEM_POWER_CAPABILITIES.AoAc).
+func sleepMethodNow() sleepMethod {
+	var caps [systemPowerCapabilitiesSize]byte
+	if callNtPowerInfo.Find() != nil {
+		return chooseSleepMethod(false, false, false)
+	}
+	status, _, _ := callNtPowerInfo.Call(systemPowerCapabilitiesLevel, 0, 0,
+		uintptr(unsafe.Pointer(&caps[0])), uintptr(len(caps)))
+	if status != 0 {
+		return chooseSleepMethod(false, false, false)
+	}
+	return chooseSleepMethod(parsePowerCapabilities(caps[:]))
+}
+
 func runPowerAction(action string) error {
 	switch action {
 	case "lock":
@@ -104,6 +123,12 @@ func runPowerAction(action string) error {
 		// The helper holds the system awake on mains power so the phone can
 		// reach it; drop that hold or Modern Standby refuses to sleep.
 		releaseSystemHoldFor(2 * time.Minute)
+		if sleepMethodNow() == sleepDisplayOff {
+			// Modern Standby (S0 low power idle): never SetSuspendState here.
+			// Display off with no hold active is how Windows enters standby.
+			displayOff()
+			return nil
+		}
 		privilegeErr := enableShutdownPrivilege()
 		// SetSuspendState(hibernate=FALSE, force=FALSE, disableWakeEvents=FALSE).
 		if ok, _, err := setSuspendState.Call(0, 0, 0); ok == 0 {
