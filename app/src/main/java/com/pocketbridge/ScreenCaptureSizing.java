@@ -17,6 +17,35 @@ final class ScreenCaptureSizing {
         return evenSize(scaledWidth, scaledHeight);
     }
 
+    /**
+     * Full display size in pixels (status and navigation bars included), as the
+     * MediaProjection virtual display needs it. API 30+ reads the window context's
+     * maximum WindowMetrics; older releases, or a refused window context, use the
+     * deprecated Display.getRealMetrics.
+     */
+    static int[] realDisplaySize(android.content.Context context, android.view.Display display) {
+        if (display != null && android.os.Build.VERSION.SDK_INT >= 30) {
+            try {
+                android.content.Context windowContext = context.createWindowContext(display,
+                        android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
+                android.graphics.Rect bounds = windowContext.getSystemService(android.view.WindowManager.class)
+                        .getMaximumWindowMetrics().getBounds();
+                if (bounds.width() > 0 && bounds.height() > 0) return new int[]{bounds.width(), bounds.height()};
+            } catch (RuntimeException ignored) {
+                // Fall through to the metrics path.
+            }
+        }
+        return legacyRealSize(context, display);
+    }
+
+    @SuppressWarnings("deprecation") // API 26-29 has no WindowMetrics.
+    private static int[] legacyRealSize(android.content.Context context, android.view.Display display) {
+        android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
+        if (display != null) display.getRealMetrics(metrics);
+        else metrics.setTo(context.getResources().getDisplayMetrics());
+        return new int[]{metrics.widthPixels, metrics.heightPixels};
+    }
+
     private static int evenAtMost(int value) {
         return Math.max(2, value / 2 * 2);
     }

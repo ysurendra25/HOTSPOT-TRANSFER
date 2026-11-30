@@ -10,7 +10,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
-import android.util.DisplayMetrics;
 import android.content.pm.ServiceInfo;
 import android.graphics.ImageFormat;
 import android.graphics.Rect;
@@ -212,7 +211,7 @@ public final class ScreenCaptureService extends Service {
                 stopSelf(startId);
                 return START_NOT_STICKY;
             }
-            Intent permissionData = intent.getParcelableExtra(EXTRA_RESULT_DATA);
+            Intent permissionData = androidx.core.content.IntentCompat.getParcelableExtra(intent, EXTRA_RESULT_DATA, Intent.class);
             if (permissionData == null) throw new IllegalArgumentException("Android did not return screen-capture permission data.");
             lastSetupError = null;
             initializing = true;
@@ -307,10 +306,8 @@ public final class ScreenCaptureService extends Service {
     private int[] captureSize() {
         android.hardware.display.DisplayManager displays = getSystemService(android.hardware.display.DisplayManager.class);
         android.view.Display display = displays.getDisplay(android.view.Display.DEFAULT_DISPLAY);
-        DisplayMetrics metrics = new DisplayMetrics();
-        if (display != null) display.getRealMetrics(metrics);
-        else metrics.setTo(getResources().getDisplayMetrics());
-        return boundedCaptureSize(metrics.widthPixels, metrics.heightPixels);
+        int[] real = ScreenCaptureSizing.realDisplaySize(this, display);
+        return boundedCaptureSize(real[0], real[1]);
     }
 
     private void resizeCaptureForContent(int contentWidth, int contentHeight) {
@@ -683,7 +680,7 @@ public final class ScreenCaptureService extends Service {
     private Notification buildNotification() {
         Intent open = new Intent(this, MainActivity.class);
         PendingIntent pending = PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder builder = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL_ID) : new Notification.Builder(this);
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID); // minSdk 26: channel builder only
         return builder.setSmallIcon(android.R.drawable.ic_menu_view).setContentTitle("PocketBridge screen share is active")
                 .setContentText("Your screen is being streamed to the local browser.").setContentIntent(pending).setOngoing(true).build();
     }

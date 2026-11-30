@@ -54,20 +54,22 @@ public class MainActivityTabsTest {
         }
     }
 
-    private static List<ScrollView> tabPanels(View root) {
-        List<ScrollView> found = new ArrayList<>();
+    private static List<View> tabPanels(View root) {
+        List<View> found = new ArrayList<>();
         findTabHost(root, found);
         return found;
     }
 
-    private static void findTabHost(View view, List<ScrollView> found) {
-        if (view instanceof FrameLayout) {
+    /** The tab host: a FrameLayout with five panels, at least four of them ScrollViews (Chat scrolls its own list). */
+    private static void findTabHost(View view, List<View> found) {
+        if (view instanceof FrameLayout && ((ViewGroup) view).getChildCount() == 5) {
             ViewGroup group = (ViewGroup) view;
-            List<ScrollView> candidates = new ArrayList<>();
-            for (int i = 0; i < group.getChildCount(); i++) {
-                if (group.getChildAt(i) instanceof ScrollView) candidates.add((ScrollView) group.getChildAt(i));
+            int scrolls = 0;
+            for (int i = 0; i < group.getChildCount(); i++) if (group.getChildAt(i) instanceof ScrollView) scrolls++;
+            if (scrolls >= 4) {
+                for (int i = 0; i < group.getChildCount(); i++) found.add(group.getChildAt(i));
+                return;
             }
-            if (candidates.size() == 5) { found.addAll(candidates); return; }
         }
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
@@ -83,7 +85,7 @@ public class MainActivityTabsTest {
         List<Button> tabs = buttonsLabelled(root, "Connect", "Screen", "Library", "Chat", "Camera");
         assertEquals("all five tabs should be on screen", 5, tabs.size());
 
-        List<ScrollView> panels = tabPanels(root);
+        List<View> panels = tabPanels(root);
         assertEquals("five tab panels expected", 5, panels.size());
         assertEquals("Connect is the starting tab", View.VISIBLE, panels.get(0).getVisibility());
         for (int i = 1; i < 5; i++) {
@@ -97,7 +99,7 @@ public class MainActivityTabsTest {
         Activity activity = controller.get();
         View root = activity.findViewById(android.R.id.content);
         List<Button> tabs = buttonsLabelled(root, "Connect", "Screen", "Library", "Chat", "Camera");
-        List<ScrollView> panels = tabPanels(root);
+        List<View> panels = tabPanels(root);
 
         tabs.get(2).performClick(); // Library
         assertEquals(View.GONE, panels.get(0).getVisibility());
@@ -126,13 +128,60 @@ public class MainActivityTabsTest {
         for (int attempt = 0; attempt < 100; attempt++) {
             org.robolectric.shadows.ShadowLooper.idleMainLooper();
             texts.clear();
-            collectText(root, texts);
+            // The list draws only the rows that fit; read every row from its adapter.
+            android.widget.ListView list = findList(root);
+            if (list != null) {
+                for (int i = 0; i < list.getAdapter().getCount(); i++) collectText(list.getAdapter().getView(i, null, list), texts);
+            }
             if (texts.toString().contains("from the phone")) break;
             try { Thread.sleep(20); } catch (InterruptedException interrupted) { break; }
         }
         assertTrue("the laptop message should be listed: " + texts, texts.toString().contains("from the laptop"));
         assertTrue("the phone message should be listed: " + texts, texts.toString().contains("from the phone"));
         controller.pause().stop().destroy();
+    }
+
+    @Test public void theChatListScrollsByItselfThroughTheWholeHistory() {
+        ActivityController<MainActivity> controller = launch();
+        Activity activity = controller.get();
+        ChatStore.clear(activity);
+        for (int i = 0; i < ChatStore.MAX_MESSAGES; i++) ChatStore.append(activity, "message " + i, i % 2 == 0 ? "laptop" : "phone");
+        View root = activity.findViewById(android.R.id.content);
+        buttonsLabelled(root, "Connect", "Screen", "Library", "Chat", "Camera").get(3).performClick();
+        android.widget.ListView list = null;
+        for (int attempt = 0; attempt < 100; attempt++) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            list = findList(root);
+            if (list != null && list.getAdapter().getCount() == ChatStore.MAX_MESSAGES) break;
+            try { Thread.sleep(20); } catch (InterruptedException interrupted) { break; }
+        }
+        assertNotNull("chat list", list);
+        assertEquals("every stored message is a row", ChatStore.MAX_MESSAGES, list.getAdapter().getCount());
+        for (android.view.ViewParent p = list.getParent(); p != null; p = p.getParent()) {
+            assertFalse("the chat list must not sit inside a ScrollView", p instanceof ScrollView);
+        }
+        // Newest at the bottom when the tab opens; the oldest row is reachable.
+        list.setSelection(0);
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        assertEquals(0, list.getFirstVisiblePosition());
+        List<String> texts = new ArrayList<>();
+        collectText(list.getAdapter().getView(0, null, list), texts);
+        assertTrue("oldest message is row 0: " + texts, texts.toString().contains("message 0"));
+        controller.pause().stop().destroy();
+    }
+
+    private static android.widget.ListView findList(View view) {
+        if (view instanceof android.widget.ListView && ((android.widget.ListView) view).getAdapter() instanceof MainActivity.ChatRows) {
+            return (android.widget.ListView) view;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                android.widget.ListView found = findList(group.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     private static void collectText(View view, List<String> texts) {

@@ -335,7 +335,7 @@ final class AirplaneController {
                 .putExtra(AirplaneCycleActivity.EXTRA_STEP, firstStep)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pending = PendingIntent.getActivity(app, 7, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder builder = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(app, CHANNEL_ID) : new Notification.Builder(app);
+        Notification.Builder builder = new Notification.Builder(app, CHANNEL_ID); // minSdk 26: channel builder only
         builder.setSmallIcon(android.R.drawable.ic_menu_rotate)
                 .setContentTitle("PocketBridge: " + title)
                 .setContentText("Tap to switch airplane mode on and off, then turn the hotspot back on.")

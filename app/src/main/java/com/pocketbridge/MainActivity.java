@@ -309,6 +309,7 @@ public final class MainActivity extends Activity {
         intro.setTextSize(15);
         header.addView(intro);
         page.addView(header);
+        pageHeader = header;
 
         // Five tabs: Connect, Screen, Library, Chat, Camera. Each one gets its own
         // scrolling column; only the chosen tab is visible.
@@ -322,9 +323,11 @@ public final class MainActivity extends Activity {
         ScrollView libraryScroll = new ScrollView(this);
         LinearLayout libraryContent = tabColumn();
         libraryScroll.addView(libraryContent);
-        ScrollView chatScroll = new ScrollView(this);
+        // Chat is not a ScrollView: its message list scrolls by itself. A list
+        // inside a scrolling page fought the page for every drag, so older
+        // messages could not be reached.
         LinearLayout chatContent = tabColumn();
-        chatScroll.addView(chatContent);
+        View chatScroll = chatContent;
         ScrollView cameraScroll = new ScrollView(this);
         LinearLayout cameraContent = tabColumn();
         cameraScroll.addView(cameraContent);
@@ -337,7 +340,7 @@ public final class MainActivity extends Activity {
         libraryScroll.setVisibility(View.GONE);
         chatScroll.setVisibility(View.GONE);
         cameraScroll.setVisibility(View.GONE);
-        this.tabViews = new ScrollView[]{connectScroll, screenScroll, libraryScroll, chatScroll, cameraScroll};
+        this.tabViews = new View[]{connectScroll, screenScroll, libraryScroll, chatScroll, cameraScroll};
 
         statusText = new TextView(this);
         statusText.setText("Ready when you are");
@@ -822,7 +825,9 @@ public final class MainActivity extends Activity {
 
     private android.webkit.WebView laptopView;
     private final android.os.Handler screenStatusHandler = new android.os.Handler(android.os.Looper.getMainLooper());
-    private ScrollView[] tabViews;
+    private View[] tabViews;
+    /** The big title block; hidden on Chat so the message list gets the screen. */
+    private View pageHeader;
     private Button[] tabButtons;
     private LinearLayout libraryList;
     private TextView libraryStatus;
@@ -832,8 +837,8 @@ public final class MainActivity extends Activity {
     private String laptopFilterKind = "all";
     private final Set<String> laptopDownloadsInProgress = java.util.Collections.synchronizedSet(new HashSet<>());
     private final Set<String> laptopDownloadsComplete = java.util.Collections.synchronizedSet(new HashSet<>());
-    private LinearLayout chatList;
-    private ScrollView chatMessageScroll;
+    private ListView chatList;
+    private final ChatRows chatRows = new ChatRows();
     private TextView chatStatus;
     private EditText chatInput;
     private boolean chatNotificationsPrimed;
@@ -908,9 +913,10 @@ public final class MainActivity extends Activity {
     private void showTab(int index) {
         if (tabViews == null) return;
         for (int i = 0; i < tabViews.length; i++) tabViews[i].setVisibility(i == index ? View.VISIBLE : View.GONE);
+        if (pageHeader != null) pageHeader.setVisibility(index == 3 ? View.GONE : View.VISIBLE);
         if (index == 3) {
-            if (chatNeedsBottomScroll && chatMessageScroll != null) chatMessageScroll.post(() -> {
-                chatMessageScroll.scrollTo(0, chatList.getBottom());
+            if (chatNeedsBottomScroll && chatList != null) chatList.post(() -> {
+                chatList.setSelection(Math.max(0, chatRows.getCount() - 1));
                 chatNeedsBottomScroll = false;
             });
         }
@@ -1969,36 +1975,38 @@ public final class MainActivity extends Activity {
         chatStatus.setLineSpacing(dp(3), 1f);
         parent.addView(chatStatus);
 
-        chatList = new LinearLayout(this);
-        chatList.setOrientation(LinearLayout.VERTICAL);
+        chatList = new ListView(this);
+        chatList.setAdapter(chatRows);
+        chatList.setDivider(null);
+        chatList.setItemsCanFocus(true);   // Copy / Play / Download buttons inside rows
+        chatList.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        chatList.setVerticalScrollBarEnabled(true);
         chatList.setPadding(dp(2), dp(6), dp(2), dp(6));
-        chatMessageScroll = new ScrollView(this) {
-            @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
-                android.view.ViewParent parent = getParent();
-                if (parent != null) {
-                    int action = event.getActionMasked();
-                    if (action == android.view.MotionEvent.ACTION_DOWN || action == android.view.MotionEvent.ACTION_MOVE) {
-                        parent.requestDisallowInterceptTouchEvent(true);
-                    } else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
-                        parent.requestDisallowInterceptTouchEvent(false);
-                    }
-                }
-                return super.dispatchTouchEvent(event);
-            }
-        };
-        chatMessageScroll.setFillViewport(true);
-        chatMessageScroll.setVerticalScrollBarEnabled(true);
-        chatMessageScroll.addView(chatList);
-        chatMessageScroll.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(360)));
-        addCard(parent, "SHARE CHAT · SCROLL TO BROWSE", chatMessageScroll);
+        chatList.setClipToPadding(false);
+        // The list takes all height the tab has left; the page itself never scrolls.
+        chatList.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1f));
+        addCard(parent, "SHARE CHAT · SCROLL TO BROWSE", chatList);
+        View chatCard = parent.getChildAt(parent.getChildCount() - 1);
+        LinearLayout.LayoutParams chatCardLp = (LinearLayout.LayoutParams) chatCard.getLayoutParams();
+        chatCardLp.height = 0;
+        chatCardLp.weight = 1f;
+        chatCardLp.bottomMargin = dp(6);
+        chatCard.setLayoutParams(chatCardLp);
+        ((LinearLayout.LayoutParams) chatList.getLayoutParams()).weight = 1f;
 
+        // Compact controls so the message list keeps most of the tab, even in landscape.
+        LinearLayout inputRow = new LinearLayout(this);
+        inputRow.setOrientation(LinearLayout.HORIZONTAL);
+        inputRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        inputRow.setBackgroundColor(COLOR_SURFACE);
+        inputRow.setPadding(dp(10), dp(4), dp(6), dp(4));
         chatInput = new EditText(this);
         chatInput.setHint("Write a message for the laptop");
         chatInput.setTextSize(14);
         chatInput.setMaxLines(3);
-        addCard(parent, "YOUR MESSAGE", chatInput);
-
-        Button send = button("Send message", COLOR_GREEN);
+        inputRow.addView(chatInput, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button send = button("Send", COLOR_GREEN);
+        send.setMinHeight(dp(44));
         send.setOnClickListener(v -> {
             String text = chatInput.getText().toString().trim();
             if (text.isEmpty()) return;
@@ -2008,26 +2016,37 @@ public final class MainActivity extends Activity {
                 runOnUiThread(this::refreshChat);
             });
         });
-        LinearLayout.LayoutParams sendGap = matchWrap();
-        sendGap.topMargin = dp(4);
-        parent.addView(send, sendGap);
+        LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(-2, -2);
+        sendLp.leftMargin = dp(6);
+        inputRow.addView(send, sendLp);
+        parent.addView(inputRow, matchWrap());
 
+        LinearLayout tools = new LinearLayout(this);
+        tools.setOrientation(LinearLayout.HORIZONTAL);
         Button attach = button("＋ Share a photo, video or file", COLOR_SOFT);
         attach.setTextColor(COLOR_INK);
+        attach.setTextSize(13);
+        attach.setMinHeight(dp(44));
         attach.setOnClickListener(v -> choosePhoneFiles(REQUEST_SEND_FILE));
-        LinearLayout.LayoutParams attachGap = matchWrap();
-        attachGap.topMargin = dp(8);
-        parent.addView(attach, attachGap);
-
-        Button clear = button("Clear conversation", COLOR_SOFT);
+        tools.addView(attach, new LinearLayout.LayoutParams(0, -2, 2.2f));
+        Button clear = button("Clear", COLOR_SOFT);
         clear.setTextColor(COLOR_INK);
-        clear.setOnClickListener(v -> chatWorker.execute(() -> {
-            ChatStore.clear(this);
-            runOnUiThread(this::refreshChat);
-        }));
-        LinearLayout.LayoutParams clearGap = matchWrap();
-        clearGap.topMargin = dp(8);
-        parent.addView(clear, clearGap);
+        clear.setTextSize(13);
+        clear.setMinHeight(dp(44));
+        clear.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setMessage("Clear the whole conversation on this phone and the laptop page?")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Clear", (d, w) -> chatWorker.execute(() -> {
+                    ChatStore.clear(this);
+                    runOnUiThread(this::refreshChat);
+                }))
+                .show());
+        LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        clearLp.leftMargin = dp(6);
+        tools.addView(clear, clearLp);
+        LinearLayout.LayoutParams toolsLp = matchWrap();
+        toolsLp.topMargin = dp(4);
+        parent.addView(tools, toolsLp);
     }
 
     /**
@@ -2058,9 +2077,12 @@ public final class MainActivity extends Activity {
     private void renderChat(org.json.JSONArray messages) {
         if (chatList == null) return;
         boolean chatVisible = tabViews != null && tabViews.length > 3 && tabViews[3].getVisibility() == View.VISIBLE;
-        boolean wasNearBottom = chatVisible && chatMessageScroll != null
-                && chatList.getBottom() - chatMessageScroll.getScrollY() - chatMessageScroll.getHeight() < dp(48);
-        int previousScroll = chatMessageScroll == null ? 0 : chatMessageScroll.getScrollY();
+        int shownRows = chatRows.getCount();
+        boolean wasNearBottom = shownRows == 0 || chatList.getLastVisiblePosition() >= shownRows - 1;
+        int firstVisible = chatList.getFirstVisiblePosition();
+        View firstView = chatList.getChildAt(0);
+        int firstTop = firstView == null ? 0 : firstView.getTop() - chatList.getPaddingTop();
+        List<View> rows = new ArrayList<>();
         long newestTime = 0;
         JSONObject newestLaptopAttachment = null;
         List<String> newLaptopFileNames = new ArrayList<>();
@@ -2078,14 +2100,14 @@ public final class MainActivity extends Activity {
         boolean showIncomingFileAlert = chatNotificationsPrimed && newestLaptopAttachment != null;
         chatNotificationsPrimed = true;
         lastChatNotificationTime = Math.max(lastChatNotificationTime, newestTime);
-        chatList.removeAllViews();
         if (messages.length() == 0) {
             TextView empty = new TextView(this);
             empty.setText("No messages yet. Write one below, or send one from the laptop page.");
             empty.setTextColor(COLOR_MUTED);
             empty.setTextSize(13);
             empty.setPadding(dp(4), dp(8), dp(4), dp(8));
-            chatList.addView(empty);
+            rows.add(empty);
+            chatRows.set(rows);
             return;
         }
         for (int i = 0; i < messages.length(); i++) {
@@ -2186,16 +2208,19 @@ public final class MainActivity extends Activity {
             bubble.setCornerRadius(dp(12));
             bubble.setColor(mine ? COLOR_SOFT : COLOR_SURFACE);
             row.setBackground(bubble);
-            LinearLayout.LayoutParams lp = matchWrap();
-            lp.topMargin = dp(6);
-            lp.leftMargin = mine ? dp(36) : 0;
-            lp.rightMargin = mine ? 0 : dp(36);
-            chatList.addView(row, lp);
+            // ListView rows take AbsListView params; the bubble's side margin
+            // and the gap between messages come from a wrapper's padding.
+            android.widget.FrameLayout holder = new android.widget.FrameLayout(this);
+            holder.setPadding(mine ? dp(36) : 0, dp(6), mine ? 0 : dp(36), 0);
+            holder.addView(row, new android.widget.FrameLayout.LayoutParams(-1, -2));
+            rows.add(holder);
         }
-        if (chatMessageScroll != null) {
-            if (chatVisible) chatMessageScroll.post(() -> chatMessageScroll.scrollTo(0,
-                    wasNearBottom ? chatList.getBottom() : Math.min(previousScroll, Math.max(0, chatList.getBottom() - chatMessageScroll.getHeight()))));
-            else chatNeedsBottomScroll = true;
+        chatRows.set(rows);
+        if (chatVisible) {
+            if (wasNearBottom) chatList.setSelection(rows.size() - 1);
+            else chatList.setSelectionFromTop(Math.min(firstVisible, rows.size() - 1), firstTop);
+        } else {
+            chatNeedsBottomScroll = true;
         }
         if (showIncomingFileAlert && !isFinishing()) {
             JSONObject attachment = newestLaptopAttachment;
@@ -3094,4 +3119,30 @@ public final class MainActivity extends Activity {
     private String valueOr(String value, String fallback) { return value == null || value.isEmpty() ? fallback : value; }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private LinearLayout.LayoutParams matchWrap() { return new LinearLayout.LayoutParams(-1, -2); }
+
+    /**
+     * Chat rows for the ListView. At most ChatStore.MAX_MESSAGES messages are
+     * shown, so the rows are built once per change and each position is its own
+     * view type: the list never hands one message's view to another.
+     */
+    static final class ChatRows extends android.widget.BaseAdapter {
+        private final List<View> rows = new ArrayList<>();
+
+        void set(List<View> next) {
+            rows.clear();
+            rows.addAll(next.subList(0, Math.min(next.size(), getViewTypeCount())));
+            notifyDataSetChanged();
+        }
+
+        @Override public int getCount() { return rows.size(); }
+        @Override public Object getItem(int position) { return rows.get(position); }
+        @Override public long getItemId(int position) { return position; }
+        @Override public int getViewTypeCount() { return ChatStore.MAX_MESSAGES + 1; }
+        @Override public int getItemViewType(int position) { return position; }
+        @Override public boolean areAllItemsEnabled() { return false; }
+        @Override public boolean isEnabled(int position) { return false; }
+        @Override public View getView(int position, View convertView, android.view.ViewGroup parent) {
+            return rows.get(position);
+        }
+    }
 }
