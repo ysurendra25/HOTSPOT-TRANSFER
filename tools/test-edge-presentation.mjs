@@ -51,16 +51,35 @@ function html(res, body) { res.setHeader('Content-Type','text/html; charset=utf-
 const signalJS = await source('tools/win-control/upstream-v0.1.0/web-remote-desktop-0.1.0/web/capture-signal.js');
 const cameraPage = await source('tools/win-control/upstream-v0.1.0/web-remote-desktop-0.1.0/web/camera.html');
 let receiveCamera;
+// The phone's CameraCall (phase 2c): the laptop asks, the phone accepts on the next
+// status poll, media starts only once both accepted, offer -> answer + live, stop ends it.
+let cameraCall = {state:'idle', id:'', requester:'', phoneAccepted:false, remoteAccepted:false, expiresInMs:0};
+const cameraLog = [];
+async function cameraSignal(action, data) {
+  cameraLog.push(action);
+  if (action === 'status') {
+    if (cameraCall.state === 'requested') cameraCall = {...cameraCall, state:'accepted', phoneAccepted:true, expiresInMs:0};
+  } else if (action === 'request') {
+    cameraCall = {state:'requested', id:'call-' + cameraLog.length, requester:'remote', phoneAccepted:false, remoteAccepted:true, expiresInMs:30000};
+  } else if (action === 'offer') {
+    assert.equal(data.id, cameraCall.id); assert.equal(cameraCall.state, 'accepted');
+    assert.ok(cameraCall.phoneAccepted && cameraCall.remoteAccepted, 'offer before both sides accepted');
+    const answer = await receiveCamera(data.sdp);
+    cameraCall = {...cameraCall, state:'live'};
+    return {...cameraCall, type:'answer', sdp:answer.sdp};
+  } else if (action === 'stop') {
+    cameraCall = {...cameraCall, state:'stopped', reason:'Camera call ended.'};
+  } else if (action !== 'respond') throw new Error('unexpected camera action ' + action);
+  return cameraCall;
+}
 const helper = await serve(async (req, res) => {
   if(req.url === '/phone-signal') {
     let body = ''; for await (const chunk of req) body += chunk;
     const message = JSON.parse(body);
     assert.equal(message.phone, hotspotOrigin); assert.equal(message.code,'123456');
     res.setHeader('Content-Type','application/json');
-    if (message.feature === 'camera') {
-      const body = message.action === 'offer' ? await receiveCamera(message.sdp) : {ready:true};
-      res.end(JSON.stringify(body));
-    } else res.end(JSON.stringify(exchange(message.data)));
+    if (message.feature === 'camera') res.end(JSON.stringify(await cameraSignal(message.action, message.data || {})));
+    else res.end(JSON.stringify(exchange(message.data)));
   } else if(req.url === '/capture-signal.js') {
     res.setHeader('Content-Type','text/javascript'); res.end(signalJS);
   } else html(res, req.url.startsWith('/offline-camera') ? cameraPage : presentPage);
@@ -252,9 +271,15 @@ try {
     navigator.mediaDevices.getDisplayMedia=async()=>{const c=document.createElement('canvas');c.width=160;c.height=90;
       setInterval(()=>c.getContext('2d').fillRect(0,0,160,90),100);return c.captureStream(10)};
     document.querySelector('#connect').click()`);
+  // Both sides accepted. A screen source needs a user activation for the picker: when the
+  // connect click's activation has expired the page asks for one more click.
+  const needsClick = await waitFor(async () => cameraLog.includes('offer') ? 'live' :
+    (await camera.evaluate("document.querySelector('#connect').textContent==='Choose what to share' && !document.querySelector('#connect').disabled")) ? 'click' : '');
+  if (needsClick === 'click') await camera.evaluate("document.querySelector('#connect').click()");
   await waitFor(()=>camera.evaluate("document.querySelector('#remote').videoWidth===96"),25000);
   await waitFor(()=>view.evaluate("document.querySelector('video').videoWidth===160"),25000);
   await camera.evaluate("document.querySelector('#stop').click()");
+  await waitFor(() => cameraCall.state === 'stopped');
   console.log('Edge: offline Camera workspace sent the selected display and decoded the returning phone-camera fixture.');
   assert.deepEqual(errors, []);
   console.log('Edge: approved synthetic presenter, decoded changing 320×180 frames on receiver and cleared on stop.');
