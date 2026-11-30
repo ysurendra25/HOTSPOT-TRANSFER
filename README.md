@@ -12,8 +12,9 @@ Nothing in 0.7.0.1 has been tested on a real phone, Windows PC or hotspot yet. A
 per-feature review with the manual check each feature still needs is in [docs/REVIEW_0.7.0.1.md](docs/REVIEW_0.7.0.1.md).
 Release notes: [RELEASE_NOTES_v0.7.0.1.md](RELEASE_NOTES_v0.7.0.1.md).
 
-Version code 46 (higher than 0.7.0.0's 45 and 0.6.0.12's 36). A GitHub-built APK installs over 0.6.0.12. The 0.7.0.0 test build
-from Google Drive was signed with a different key, so Android will not update it in place until that is resolved (see the review, row M2).
+Version code 46 (higher than 0.7.0.0's 45 and 0.6.0.12's 36). 0.7.0.1 installs directly over 0.6.0.12 (same release key).
+Anyone on the 0.7.0.0 test build from Google Drive must uninstall it first: it was signed with a different key, and uninstalling
+deletes its chat history and received files (see the review, row M2).
 
 Since phase 1: laptop sleep on Modern Standby (S0) laptops turns the display off instead of calling SetSuspendState; the
 phone's chat list scrolls by itself (no scrolling box inside a scrolling page); big Edge downloads open the save dialog in Downloads.

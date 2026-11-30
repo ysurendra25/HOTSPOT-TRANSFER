@@ -6,8 +6,9 @@ Everything below is covered by automated tests: Android unit tests on Robolectri
 Android: versionName 0.7.0.1, versionCode 46. Windows: PocketBridge Desktop 0.7.0.1 (x64 and ARM64 installers, portable ZIPs).
 
 ## Upgrading
-- **From 0.6.0.12 (GitHub release):** installs over it and keeps your data.
-- **From the 0.7.0.0 test build shared on Google Drive:** that build was signed with a different key from the GitHub releases. Android refuses to install a GitHub-signed 0.7.0.1 over it. You would have to uninstall 0.7.0.0 first, and that deletes its chat history and received files. This will be settled before the release is published.
+- **From 0.6.0.12 (GitHub release):** installs directly over it. Your chat history and received files are kept.
+- **On the 0.7.0.0 test build from Google Drive? Uninstall it first.** That build was signed with a different key from the GitHub releases, so Android will not install 0.7.0.1 over it ("App not installed" / package conflicts). Uninstalling 0.7.0.0 **deletes its chat history and received files**, so copy anything you want to keep (for example from the Received files list to Downloads) before you uninstall. Then install this APK.
+- 0.7.0.1 is signed with the same release key as v0.6.0.11 and v0.6.0.12 (`CN=PocketBridge Release`, certificate SHA-256 `f62259f6…08a4d0`), and later GitHub releases will be too.
 
 ## What changed
 
