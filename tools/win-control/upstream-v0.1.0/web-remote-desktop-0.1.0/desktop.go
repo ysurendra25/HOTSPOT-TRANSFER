@@ -140,7 +140,7 @@ func desktopDataDir() string {
 
 // desktopPlatform is what the control server needs from Windows. Tests use a fake.
 type desktopPlatform interface {
-	OpenControlWindow() error      // the PocketBridge Desktop window (WebView2 or Edge)
+	OpenControlWindow() error       // the PocketBridge Desktop window (WebView2 or Edge)
 	OpenAppWindow(url string) error // an Edge app window (phone page, screen, camera)
 	OpenFolder(dir string) error    // Explorer
 	Autostart() bool
@@ -1289,8 +1289,9 @@ func (a *desktopApp) apiQuit(w http.ResponseWriter, r *http.Request) {
 // stop ends the app once: the tray loop returns and runDesktop exits.
 func (a *desktopApp) stop() {
 	a.quitOnce.Do(func() {
-		close(a.quit)
+		// Platform first: whoever waits on a.quit may read the platform's state next.
 		a.platform.Quit()
+		close(a.quit)
 	})
 }
 

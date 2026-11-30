@@ -16,9 +16,13 @@ func TestQRImageHandlerEncodesPayload(t *testing.T) {
 
 func TestQRImageHandlerRejectsOversizedPayload(t *testing.T) {
 	data := make([]byte, 2201)
-	for i := range data { data[i] = 'x' }
+	for i := range data {
+		data[i] = 'x'
+	}
 	req := httptest.NewRequest("GET", "/qr.png?data="+string(data), nil)
 	res := httptest.NewRecorder()
 	qrImageHandler(res, req)
-	if res.Code != 400 { t.Fatalf("expected HTTP 400, got %d", res.Code) }
+	if res.Code != 400 {
+		t.Fatalf("expected HTTP 400, got %d", res.Code)
+	}
 }

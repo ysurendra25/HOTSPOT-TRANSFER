@@ -57,8 +57,14 @@ func (f *fakePlatform) SetAutostart(on bool) error {
 	f.autostart = on
 	return nil
 }
-func (f *fakePlatform) AllowFirewall() error { f.mu.Lock(); defer f.mu.Unlock(); f.firewall++; return nil }
-func (f *fakePlatform) Quit()                { f.mu.Lock(); defer f.mu.Unlock(); f.quits++ }
+func (f *fakePlatform) AllowFirewall() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.firewall++
+	return nil
+}
+func (f *fakePlatform) Quit()          { f.mu.Lock(); defer f.mu.Unlock(); f.quits++ }
+func (f *fakePlatform) quitCount() int { f.mu.Lock(); defer f.mu.Unlock(); return f.quits }
 
 // fakePhone is a minimal PocketBridge phone server.
 type fakePhone struct {
@@ -267,7 +273,7 @@ func TestDesktopAPIRequiresHeaderOnWrites(t *testing.T) {
 	if res2.StatusCode != http.StatusUnsupportedMediaType {
 		t.Fatalf("form post: got %d, want 415", res2.StatusCode)
 	}
-	if r.plat.quits != 0 {
+	if r.plat.quitCount() != 0 {
 		t.Fatal("quit ran without the header")
 	}
 	res, body := r.do(t, "GET", "/_desktop/api/state", "", nil)
@@ -283,8 +289,8 @@ func TestDesktopAPIRequiresHeaderOnWrites(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("quit did not stop the app")
 	}
-	if r.plat.quits != 1 {
-		t.Fatalf("platform quit %d times", r.plat.quits)
+	if n := r.plat.quitCount(); n != 1 {
+		t.Fatalf("platform quit %d times", n)
 	}
 	res, _ = r.do(t, "GET", "/_desktop/api/nope", "", nil)
 	if res.StatusCode != 404 {

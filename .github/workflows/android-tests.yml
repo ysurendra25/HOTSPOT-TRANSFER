@@ -2,7 +2,7 @@ name: Android tests
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'pocketbridge-*' ]
   pull_request:
   workflow_dispatch:
 

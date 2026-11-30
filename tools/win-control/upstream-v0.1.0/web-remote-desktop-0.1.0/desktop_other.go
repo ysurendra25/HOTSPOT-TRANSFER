@@ -22,16 +22,16 @@ type otherPlatform struct {
 
 func newDesktopPlatform() *otherPlatform { return &otherPlatform{done: make(chan struct{})} }
 
-func (p *otherPlatform) attach(*desktopApp)              {}
-func (p *otherPlatform) OpenControlWindow() error        { return errDesktopWindowsOnly }
-func (p *otherPlatform) OpenAppWindow(string) error      { return errDesktopWindowsOnly }
-func (p *otherPlatform) OpenFolder(string) error         { return errDesktopWindowsOnly }
-func (p *otherPlatform) Autostart() bool                 { return false }
-func (p *otherPlatform) SetAutostart(bool) error         { return errDesktopWindowsOnly }
-func (p *otherPlatform) AllowFirewall() error            { return errDesktopWindowsOnly }
-func (p *otherPlatform) Quit()                           { p.once.Do(func() { close(p.done) }) }
-func (p *otherPlatform) runTray(*desktopApp)             { <-p.done }
-func setAppUserModelID(string)                           {}
-func stampShortcut(string, string) error                 { return errDesktopWindowsOnly }
-func runControlWindow(string) int                        { return 3 }
-func desktopFail(msg string)                             { fmt.Fprintln(os.Stderr, msg) }
+func (p *otherPlatform) attach(*desktopApp)         {}
+func (p *otherPlatform) OpenControlWindow() error   { return errDesktopWindowsOnly }
+func (p *otherPlatform) OpenAppWindow(string) error { return errDesktopWindowsOnly }
+func (p *otherPlatform) OpenFolder(string) error    { return errDesktopWindowsOnly }
+func (p *otherPlatform) Autostart() bool            { return false }
+func (p *otherPlatform) SetAutostart(bool) error    { return errDesktopWindowsOnly }
+func (p *otherPlatform) AllowFirewall() error       { return errDesktopWindowsOnly }
+func (p *otherPlatform) Quit()                      { p.once.Do(func() { close(p.done) }) }
+func (p *otherPlatform) runTray(*desktopApp)        { <-p.done }
+func setAppUserModelID(string)                      {}
+func stampShortcut(string, string) error            { return errDesktopWindowsOnly }
+func runControlWindow(string) int                   { return 3 }
+func desktopFail(msg string)                        { fmt.Fprintln(os.Stderr, msg) }

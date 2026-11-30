@@ -45,10 +45,10 @@ func TestImmediatePowerFailureIsReportedAndRemembered(t *testing.T) {
 
 func TestRadiosAllOff(t *testing.T) {
 	cases := map[string]bool{
-		"WiFi=Off;Bluetooth=Off":    true,
-		"WiFi=On;Bluetooth=Off":     false,
-		"":                          false,
-		"MobileBroadband=Disabled":  true,
+		"WiFi=Off;Bluetooth=Off":        true,
+		"WiFi=On;Bluetooth=Off":         false,
+		"":                              false,
+		"MobileBroadband=Disabled":      true,
 		"WiFi=Off;Bluetooth=On(Denied)": false,
 	}
 	for in, want := range cases {
