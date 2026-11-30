@@ -2057,7 +2057,8 @@
     return size >= PB_BIG_DOWNLOAD && typeof showSaveFilePicker === 'function';
   }
   async function pbDownloadRanged(url, name, size, report, signal) {
-    const handle = await showSaveFilePicker({suggestedName:name});
+    // The save dialog opens in Downloads, so the file lands where a normal download would.
+    const handle = await showSaveFilePicker({suggestedName:name, startIn:'downloads'});
     const probe = await fetch(url, {headers:{Range:'bytes=0-0'}, cache:'no-store', signal});
     const range = probe.headers.get('Content-Range') || '';
     const etag = probe.headers.get('ETag') || '';

@@ -113,7 +113,7 @@ def main():
         "batches only files up to 2 MiB": "const PB_SMALL_FILE = 2 * PB_MIB;",
         "send folder picker": 'id="sendFolder" type="file" webkitdirectory',
         "folders keep webkitRelativePath": "path:file.webkitRelativePath || file.name",
-        "big downloads use the save picker": "showSaveFilePicker({suggestedName:name})",
+        "big downloads use the save picker, opened in Downloads": "showSaveFilePicker({suggestedName:name, startIn:'downloads'})",
         "positional writes into the saved file": "writable.write({type:'write', position:part[0], data})",
         "ranged parts are checked with If-Range": "headers['If-Range'] = etag",
         "ranged download from 32 MiB": "const PB_BIG_DOWNLOAD = 32 * PB_MIB;",
