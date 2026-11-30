@@ -243,6 +243,25 @@ Never touch `main`, tags or releases from this branch.
 - Small known edges: a Keep-for-Edge folder copy cut off by a process kill can leave one partial file and the resumed
   copy lands as " (2)"; a file named ".." and a folder named "../.." in one folder both become "unnamed".
 
+## Phase 4b (done): line-by-line review + fixes
+- docs/REVIEW_0.7.0.1.md: one row per feature (status PASS / FIXED / NEEDS-DEVICE / BLOCKER, evidence, exact device check).
+- Fixes: Windows CI (desktop stop() race: platform Quit before close(quit); test reads count under lock); Modern
+  Standby sleep (power_standby.go: CallNtPowerInformation SystemPowerCapabilities, AoAc byte 20 -> display off, never
+  SetSuspendState; unknown -> old path); chat = ListView in a non-scrolling tab (no nested ScrollView), title hidden on
+  Chat, compact controls, Clear confirms; IntentCompat.getParcelableExtra; display size via createWindowContext +
+  getMaximumWindowMetrics on API 31+ (getRealMetrics below); channel-only Notification.Builder; big Edge downloads open
+  the save dialog in Downloads (startIn); android-tests.yml also runs on pocketbridge-* pushes; gofmt helper.
+- New tests: AirplaneControllerTest (6), ScreenCaptureDisplaySizeTest (3), MainActivityTabsTest chat-history test,
+  Go TestModernStandbyNeverUsesSetSuspendState.
+- Results: 256 unit tests (3 skipped = gated benchmark), 0 failures; lint 0 errors; assembleDebug + assembleRelease OK;
+  go vet linux+windows amd64/arm64, go test (linux arm64 native, linux amd64 under qemu), Windows test binaries compile;
+  build-desktop.sh x64+arm64 setup/zip OK; check-web-page.py, node --check, tools/test-*.js OK. GitHub CI on the branch
+  head: Android tests + Windows helper green.
+- RELEASE BLOCKER (M2): drive-0700.apk is signed by CN=PocketBridge (cert SHA-256 eed93b26...7f69b8); GitHub releases
+  (release.yml secret key) are CN=PocketBridge Release (f62259f6...08a4d0). A release.yml APK cannot update the Drive
+  0.7.0.0 in place. Decide in 4c: sign with the 0.7.0.0 key, ask 0.7.0.0 users to uninstall, or a v3.1 rotation lineage.
+- Not device-tested: everything. README + RELEASE_NOTES_v0.7.0.1.md say so.
+
 ## Build environment notes (sandbox, not committed)
 - The sandbox is aarch64: Temurin JDK 17 aarch64 in /tmp/jdk, Go 1.26 arm64 in /tmp/go (the helper is
   built during preBuild), Android SDK in /tmp/sdk (platforms 35/36, build-tools 35/36, via sdkmanager),
@@ -259,6 +278,9 @@ Never touch `main`, tags or releases from this branch.
   GOFLAGS=-mod=mod, GOTOOLCHAIN=local), NSIS 3.11 from Debian trixie debs (nsis_3.11-1_arm64 + nsis-common)
   extracted to /tmp/nsisroot with the /tmp/makensis wrapper (sets NSISDIR), go-winres v0.3.3 in /tmp/gopath/bin.
   Go reaches the network through HTTPS_PROXY directly; the fwdproxy/JDK/SDK were not rebuilt (no Android work).
+- 4b run rebuilt /tmp again from /workspace/work/pb-07/env (Go 1.27.4 arm64 and Temurin 17 aarch64 re-downloaded; certs split
+  into /tmp/truststore.jks; same qemu/x86root/NSIS debs; /tmp/gradle-home/init.d/mirror.gradle). Never `pkill -f full.sh`
+  or `pgrep -f gradle | kill` from a shell whose own command line contains that text: it kills the shell.
 - 4a-2 run rebuilt the Android env from scratch (scripts kept in /workspace/work/pb-07/env/: fwdproxy.py, sdk.sh,
   proxyopts.txt, mirror.gradle, gradle-home.properties, env.sh, build.sh, test-x86.sh, full.sh, aapt2): Temurin 17
   aarch64 -> /tmp/jdk; fwdproxy on 127.0.0.1:3128; /tmp/truststore.jks from /etc/ssl/certs/combined-ca.crt; SDK via
@@ -271,10 +293,9 @@ Never touch `main`, tags or releases from this branch.
   (log /tmp/test.log, rc /tmp/test.rc). gradlew is not executable on this file system: run `bash ./gradlew`.
 
 ## Next
-- 4b: full line-by-line review (include 4a-2: TransferService lifecycle/races, queue persistence, SAF grants, the
-  send dialog and Retry/Resume flow, the PWA routes and the Desktop injection) (include the 4a-1 Windows code: COM vtable calls, WebView2 child, NSIS script,
-  first run on a real Windows 10/11 x64 and ARM64 PC: tray, AUMID grouping, autostart, upgrade over 0.7.0.1).
-- 4c: release (tag only then) + Google Drive upload.
+- 4c: release (resolve the signing-key blocker first; tag v0.7.0.1 only then) + Google Drive upload.
+- Still open before/with 4c: device checks listed in docs/REVIEW_0.7.0.1.md, incl. the first run of PocketBridge Desktop
+  on a real Windows 10/11 x64 and ARM64 PC (tray, AUMID grouping, autostart, installer upgrade).
 - Carry-overs: device tests over a real hotspot (parallel vs single stream on Wi-Fi); "Download from laptop" in
   the app already uses RangedDownloader (3a).
 
