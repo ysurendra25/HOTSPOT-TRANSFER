@@ -125,6 +125,35 @@ start. `RangedDownloader` uses the same format for downloads (`<part>.pbresume`)
   `Content-Length, Content-Range, Accept-Ranges, ETag, Content-Disposition`;
   Private Network Access preflight answered.
 
+## Android app: TransferService (0.7.0.1, phase 4a-2)
+
+The app's sends (Send files, Send folder, chat Attach to the laptop or the other phone) and laptop
+downloads run in `TransferService`, a foreground service of type `dataSync`
+(`FOREGROUND_SERVICE_DATA_SYNC`; started with `ServiceCompat.startForeground(..., FOREGROUND_SERVICE_TYPE_DATA_SYNC)`),
+not in the activity. One job runs at a time from `TransferQueue` (`files/transfers/queue.json`, saved with
+temp + fsync + rename after every change). Progress: an ongoing notification (percent, MB and MB/s, a Cancel
+action) and `TransferStatus`, which the activity observes while visible (send dialog with Cancel / Hide,
+the laptop list's download marks). Android 13+ asks for `POST_NOTIFICATIONS` when a transfer starts.
+
+- A send job holds its items (document Uri, folder path, name, size, lastModified, done). Small files
+  (<= 2 MiB) go in PBB1 batches of at most 500 files / 32 MiB, others alone (`TransferJob.plan`). Each batch
+  or file is marked done in the saved queue as soon as it finishes, so a resumed job never sends it twice;
+  a partly sent big file resumes through the receiver's session (`/api/upload/start` reports what is missing).
+  A download resumes from its `.part` + `.pbresume` (RangedDownloader).
+- Read access survives a restart: picked documents and folders get `takePersistableUriPermission`; the grant
+  is released when the job is done and no other job uses it.
+- Cancel (notification or dialog) stops the uploader / downloader at once (connections closed); the job is
+  kept as cancelled, and Resume continues it.
+- Android 15 caps `dataSync` at about 6 hours a day. `onTimeout(startId, fgsType)` stops the running job, marks
+  every active job paused, posts a "Transfer paused" notification and stops the service right away. A start
+  refused by Android (`ForegroundServiceStartNotAllowedException`, e.g. the time is used up) pauses the same way.
+- Killed process: the service is `START_STICKY`; a job saved as running comes back as paused. It resumes when
+  Android restarts the service (null intent) or when the app opens (`TransferService.resumePending` in
+  `onResume`). Failed jobs wait for Retry.
+- Send folder: `ACTION_OPEN_DOCUMENT_TREE`, walked with DocumentsContract (`FolderWalk`, natural order,
+  `RelPath` rules, depth 32, 100 000 files); paths keep the folder name ("Trip/day 1/a.jpg") and go through the
+  same Laptop / Other phone / Keep-for-Edge chooser. Keep-for-Edge copies into `received/<folder path>`.
+
 ## Back-compat
 
 | Sender ↔ receiver | Behaviour |

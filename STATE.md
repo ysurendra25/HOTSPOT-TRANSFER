@@ -196,6 +196,53 @@ Never touch `main`, tags or releases from this branch.
   firewall and the installer are untested on a real PC.
 - Built locally (not committed): PocketBridge-Desktop-0.7.0.1-win-{x64,arm64}-setup.exe / .zip.
 
+## Phase 4a-2 (done): TransferService, Send folder, installable phone page
+- TransferService (foreground service, foregroundServiceType dataSync; FOREGROUND_SERVICE_DATA_SYNC; started with
+  ServiceCompat.startForeground(..., FOREGROUND_SERVICE_TYPE_DATA_SYNC); androidx.core:core 1.13.1 added for ServiceCompat).
+  Runs every app send (ChunkedUploader: Send files, Send folder, chat Attach to the laptop / other phone, and the
+  inbox copy for Keep-for-Edge folders and old helpers) and every laptop download (LaptopFileTransfer/RangedDownloader)
+  that MainActivity used to run on its own executors. Intents: SEND / DOWNLOAD (job JSON), CANCEL / RESUME (job id or
+  all); null intent (sticky restart) = resume. Parsing is TransferService.parse (strict: invalid jobs ignored).
+- TransferJob (items: uri, relPath, name, size, lastModified, done; plan(): PBB1 batches <= 500 files / 32 MiB of
+  files <= 2 MiB, others alone, done items skipped, unique paths; stableId so a resend adopts finished items).
+  TransferQueue = files/transfers/queue.json (temp+fsync+rename after every change; RUNNING on load -> PAUSED;
+  done dropped; failed/cancelled kept 7 days / max 20 for Retry / Resume).
+- Progress: ongoing notification (percent, MB, MB/s, Cancel action, opens the app) + TransferStatus listeners;
+  MainActivity observes in onResume/onPause: send dialog (bar, MB/s, Cancel, Hide), laptop list download marks,
+  result toasts, Retry/Resume dialog (RESUME by job id). POST_NOTIFICATIONS requested on 13+ when a transfer starts.
+- Stopping: Cancel stops uploader/downloader at once (ChunkedUploader.stop and new RangedDownloader.stop keep closing
+  connections for 2 s, so a request that was still connecting cannot hang for its 40 s read timeout).
+  Android 15 onTimeout(startId, fgsType) (and onTimeout(startId)) pauses every active job, posts "Transfer paused",
+  stopForeground + stopSelf at once. A refused start (ForegroundServiceStartNotAllowedException) pauses the same way.
+  Paused jobs resume on the sticky restart or when the app opens (TransferService.resumePending in onResume).
+  Picked documents/trees get takePersistableUriPermission (released when the job is done and unused).
+- Send folder: button next to Send ("Send files" | "Send folder"), ACTION_OPEN_DOCUMENT_TREE, FolderWalk over
+  DocumentsContract (UriSources.treeLister; natural order, RelPath rules, depth 32, 100 000 files, skipped count),
+  paths "<folder>/<sub>/<name>", same Laptop / Other phone / Keep-for-Edge chooser; Keep-for-Edge copies into
+  received/<path>. MainActivity's UriSource/sourceFor moved to UriSources.
+- Installable phone page: MediaHttpServer serves /manifest.webmanifest, /sw.js (no-cache) and /icon-192.png,
+  /icon-512.png, /icon-maskable-512.png (1 day) without the code; index.html links the manifest (data-pb-manifest)
+  and registers /sw.js only when !window.PB_DESKTOP && isSecureContext. sw.js caches nothing (activate clears any
+  cache) and answers only GET navigations to / and /index.html (offline page on failure); /api/* never.
+  Desktop sw.js now also skips /api/ navigations. docs/EDGE_INSTALL.md: plain http://192.168.x.x is not a secure
+  origin, so no Install app there; Desktop's 127.0.0.1:7071 proxy is the supported route (127.0.0.1 on the phone also works).
+- Known gap fixed: Desktop's injectPhonePage(page, code, phoneOrigin) now injects window.PB_DESKTOP=1 and
+  window.PB_PHONE_ORIGIN (JSON-escaped phone base) and removes the page's own manifest link; the page's offline
+  workspace link uses PHONE_ORIGIN (validated http(s)://host[:port], else location.origin).
+- Tests: TransferServiceTest (Robolectric sdk 34: intents, dataSync manifest type, foreground + Cancel action,
+  Cancel while stuck on the network, cancelling a queued job, onTimeout pause + resumePending + restart, sticky
+  null-intent resume, nothing-to-do stop, progress text), TransferQueueTest, TransferJobTest, FolderWalkTest,
+  ServerFunctionalTest.installFilesAreServedWithoutTheCodeAndThePageLinksThem, tools/test-sw-routes.js (both
+  workers + PHONE_ORIGIN), check-web-page.py install markers, Go TestInjectPhonePageReplacesOwnManifest + updated
+  rewrite test. Results: 246 unit tests (3 skipped = gated benchmark), 0 failures; lint 0 errors (142 warnings);
+  assembleDebug OK (aapt2 shows FOREGROUND_SERVICE_DATA_SYNC and TransferService foregroundServiceType=0x1);
+  go vet linux + windows amd64/arm64, go test OK; check-web-page.py OK; node --check on every tools/*.js|mjs,
+  www/*.js, desktopweb/*.js; node tools/test-*.js pass (test-edge-presentation.mjs still needs msedge.exe).
+- Not run on a device: notification permission flow, a real 6-hour onTimeout, process death + sticky restart,
+  SAF trees from real providers (Drive/SD card), Edge install over 127.0.0.1:7071.
+- Small known edges: a Keep-for-Edge folder copy cut off by a process kill can leave one partial file and the resumed
+  copy lands as " (2)"; a file named ".." and a folder named "../.." in one folder both become "unnamed".
+
 ## Build environment notes (sandbox, not committed)
 - The sandbox is aarch64: Temurin JDK 17 aarch64 in /tmp/jdk, Go 1.26 arm64 in /tmp/go (the helper is
   built during preBuild), Android SDK in /tmp/sdk (platforms 35/36, build-tools 35/36, via sdkmanager),
@@ -212,15 +259,20 @@ Never touch `main`, tags or releases from this branch.
   GOFLAGS=-mod=mod, GOTOOLCHAIN=local), NSIS 3.11 from Debian trixie debs (nsis_3.11-1_arm64 + nsis-common)
   extracted to /tmp/nsisroot with the /tmp/makensis wrapper (sets NSISDIR), go-winres v0.3.3 in /tmp/gopath/bin.
   Go reaches the network through HTTPS_PROXY directly; the fwdproxy/JDK/SDK were not rebuilt (no Android work).
+- 4a-2 run rebuilt the Android env from scratch (scripts kept in /workspace/work/pb-07/env/: fwdproxy.py, sdk.sh,
+  proxyopts.txt, mirror.gradle, gradle-home.properties, env.sh, build.sh, test-x86.sh, full.sh, aapt2): Temurin 17
+  aarch64 -> /tmp/jdk; fwdproxy on 127.0.0.1:3128; /tmp/truststore.jks from /etc/ssl/certs/combined-ca.crt; SDK via
+  the persistent cmdline-tools in /workspace/work/tools/android with --proxy=http --proxy_host=127.0.0.1
+  --proxy_port=3128 (JAVA_OPTS alone is not enough) -> platforms 35/36, build-tools 35.0.0/36.0.0; qemu-user
+  11.1.3+ds-3 arm64 .deb -> /tmp/qemu; x86 root from trixie libc6 2.41-12+deb13u5, libgcc-s1 + libstdc++6 14.2.0-19
+  (amd64) -> /tmp/x86root (+ lib64/ld-linux-x86-64.so.2 and lib -> usr/lib links); /tmp/aapt2 runs build-tools
+  36.0.0 aapt2 under qemu.
 - /tmp/env.sh, /tmp/build.sh <tasks> (log /tmp/build.log, rc /tmp/build.rc), /tmp/test-x86.sh [--tests X]
   (log /tmp/test.log, rc /tmp/test.rc). gradlew is not executable on this file system: run `bash ./gradlew`.
 
 ## Next
-- 4a-2: Android TransferService (foreground service, foregroundServiceType dataSync) so long sends survive the
-  activity; the app's "Send folder" button (ACTION_OPEN_DOCUMENT_TREE / SAF); make the phone's Edge page an
-  installable PWA when opened directly on the phone's address (manifest + service worker served by MediaHttpServer;
-  the desktop proxy already does this for http://127.0.0.1:7071/).
-- 4b: full line-by-line review (include the 4a-1 Windows code: COM vtable calls, WebView2 child, NSIS script,
+- 4b: full line-by-line review (include 4a-2: TransferService lifecycle/races, queue persistence, SAF grants, the
+  send dialog and Retry/Resume flow, the PWA routes and the Desktop injection) (include the 4a-1 Windows code: COM vtable calls, WebView2 child, NSIS script,
   first run on a real Windows 10/11 x64 and ARM64 PC: tray, AUMID grouping, autostart, upgrade over 0.7.0.1).
 - 4c: release (tag only then) + Google Drive upload.
 - Carry-overs: device tests over a real hotspot (parallel vs single stream on Wi-Fi); "Download from laptop" in
