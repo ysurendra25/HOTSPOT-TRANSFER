@@ -15,7 +15,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
-/** ScreenCaptureSizing.realDisplaySize: WindowMetrics on 30+, getRealMetrics before. */
+/** ScreenCaptureSizing.realDisplaySize: WindowMetrics on 31+, getRealMetrics before. */
 @RunWith(RobolectricTestRunner.class)
 public class ScreenCaptureDisplaySizeTest {
     @SuppressWarnings("deprecation")
@@ -38,8 +38,8 @@ public class ScreenCaptureDisplaySizeTest {
         assertArrayEquals(expected(display), size);
     }
 
-    @Config(sdk = 29, qualifiers = "w411dp-h891dp-xxhdpi")
-    @Test public void api29FallsBackToRealMetrics() {
+    @Config(sdk = 30, qualifiers = "w411dp-h891dp-xxhdpi")
+    @Test public void api30FallsBackToRealMetrics() {
         Context context = RuntimeEnvironment.getApplication();
         Display display = defaultDisplay(context);
         assertArrayEquals(expected(display), ScreenCaptureSizing.realDisplaySize(context, display));

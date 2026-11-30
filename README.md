@@ -6,9 +6,17 @@ For laptop files and power controls, copy the **LAN** link for the laptop's Wi-F
 
 See the illustrated [quick-start guide](docs/QUICK_START_GUIDE.md) for connecting, browsing, and screen sharing.
 
-## Version 0.7.0.1 (phase 1 of the 0.7 upgrade — not yet verified on devices)
+## Version 0.7.0.1 (not yet tested on any device)
 
-Version code 46, so it installs over 0.7.0.0 (code 45) and 0.6.0.12 (code 36).
+Nothing in 0.7.0.1 has been tested on a real phone, Windows PC or hotspot yet. Automated tests pass, and the
+per-feature review with the manual check each feature still needs is in [docs/REVIEW_0.7.0.1.md](docs/REVIEW_0.7.0.1.md).
+Release notes: [RELEASE_NOTES_v0.7.0.1.md](RELEASE_NOTES_v0.7.0.1.md).
+
+Version code 46 (higher than 0.7.0.0's 45 and 0.6.0.12's 36). A GitHub-built APK installs over 0.6.0.12. The 0.7.0.0 test build
+from Google Drive was signed with a different key, so Android will not update it in place until that is resolved (see the review, row M2).
+
+Since phase 1: laptop sleep on Modern Standby (S0) laptops turns the display off instead of calling SetSuspendState; the
+phone's chat list scrolls by itself (no scrolling box inside a scrolling page); big Edge downloads open the save dialog in Downloads.
 
 ### Screen sharing latency and quality
 - **Phone → laptop.** The phone now encodes with a hardware H.264 encoder when WebRTC has one (then hardware VP8, then software VP8 at 1280 px). Since 0.6.0.x the phone captured at native resolution and took the browser's first codec (VP8), which most phones encode in software, so frames queued for seconds and froze on keyframes. The capture keeps the native size when the encoder accepts it and otherwise scales, keeping the aspect ratio, to the largest size it accepts. Before, a 1080×2400 portrait frame could be handed to an encoder limited to 1920×1088, which corrupted or half-showed the picture. The source is limited to 30 fps without cropping. The JPEG fallback is latest-frame-only and scaled on the GPU to 1920 px, at up to 20 fps, so it no longer competes with the encoder. Edge shows live codec, size, fps and buffer delay under the viewer.
