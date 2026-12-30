@@ -219,6 +219,12 @@ hotspot pair.
 
 ## 5. What "done" means for Phase 1
 
+**Status: shipped in 0.7.0.0** — CI green (Android unit tests + lint-free APK
+build, Windows helper tests/build). The on-device checks in steps 1–5 below
+(copy/paste both ways incl. the real Windows clipboard, notification listener,
+`pocketbridge.local` resolution) still need one pass on a physical phone +
+Windows laptop, since they cannot run in CI.
+
 On a phone + Windows laptop on the phone's hotspot:
 
 1. Start sharing on the phone; on the laptop open
