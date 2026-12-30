@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Google ADB -->
+    <usb-device vendor-id="6353" product-id="20199" />  <!-- 0x18D1:0x4EE7 -->
+    <usb-device vendor-id="6353" product-id="20194" />  <!-- 0x18D1:0x4EE2 -->
+    <!-- Google Fastboot -->
+    <usb-device vendor-id="6353" product-id="20192" />  <!-- 0x18D1:0x4EE0 -->
+    <usb-device vendor-id="6353" product-id="53261" /> <!-- 0x18D1:0xD00D -->
+    <!-- Xiaomi Fastboot -->
+    <usb-device vendor-id="11084" />                    <!-- 0x2B4C -->
+    <usb-device vendor-id="10007" />                    <!-- 0x2717 -->
+    <!-- Qualcomm -->
+    <usb-device vendor-id="1478" />                     <!-- 0x05C6 -->
+</resources>

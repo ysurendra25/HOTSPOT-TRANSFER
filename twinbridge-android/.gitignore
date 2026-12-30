@@ -1,0 +1,24 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+*.apk
+*.aab
+*.jks
+*.keystore
+/app/build/
+/app/release/
+/expo-app/node_modules/
+/expo-app/.expo/
+.gradle/
+local.properties
+
+# Expo skills (not part of this project)
+/.agents/
+/expo-app/
+/.claude/skills/

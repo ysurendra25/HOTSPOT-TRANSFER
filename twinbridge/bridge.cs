@@ -9,13 +9,15 @@ using System.Collections.Generic;
 using System.Collections.Concurrent;
 
 using System.Drawing;
+using System.Net;
+using System.Net.Sockets;
 
 using System.Threading;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
 using T = System.Threading.Thread;
 
-[assembly:System.Reflection.AssemblyVersion("3.4.0.0")]
+[assembly:System.Reflection.AssemblyVersion("3.5.0.0")]
 [assembly:System.Reflection.AssemblyDescription("双屏桥 · 局域网键鼠共享")]
 class Wire : IDisposable
 {
@@ -144,6 +146,8 @@ class Bridge : Control
     volatile bool online, closing;
     volatile int pulse;
     volatile BlockingCollection<byte[]> q;
+    readonly BlockingCollection<string[]> fileQueue = new BlockingCollection<string[]>(8);
+    bool flickChordPrev;
     static void Run(ThreadStart a)
     {
         new T(a) { IsBackground = true }.Start();
@@ -183,7 +187,7 @@ class Bridge : Control
         try
         {
             File.WriteAllText(Path.Combine(root, "status.txt"),
-                              "TwinBridge 3.4 · " + (host ? "左侧" : "右侧") + " · " + text + " · " +
+                              "TwinBridge 3.5 · " + (host ? "左侧" : "右侧") + " · " + text + " · " +
                                   DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
         }
         catch
@@ -303,6 +307,363 @@ class Bridge : Control
             throw;
         }
     }
+    // ---- Flick file transfer (from the TwinDesk 3.6.x feature set) + wake peer ----
+    // Separate pipe so bulk file bytes never stall the 16 ms control loop.
+    // Framing rides the same authenticated Wire (ECDH pin check + AES/HMAC),
+    // so per-packet integrity is already guaranteed; the transfer layer only
+    // adds sequencing, stop-and-wait acks and a total-size check.
+    // Messages: 'F' offer [70][nameLen i32][total i64][name utf8]
+    //           'D' data  [68][seq i32][chunk]
+    //           'E' end   [69]
+    //           'K' ack   [75][status byte][seq i32] (0 ok, 1 refused, 2 size mismatch)
+    static byte[] AckPkt(byte status, int seq)
+    {
+        var b = new byte[6];
+        b[0] = 75;
+        b[1] = status;
+        Buffer.BlockCopy(BitConverter.GetBytes(seq), 0, b, 2, 4);
+        return b;
+    }
+    static NamedPipeServerStream ServerFiles(string name)
+    {
+        var sec = new PipeSecurity();
+        sec.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User, PipeAccessRights.FullControl,
+                                             AccessControlType.Allow));
+        sec.AddAccessRule(
+            new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+                               PipeAccessRights.ReadWrite, AccessControlType.Allow));
+        return new NamedPipeServerStream(name, PipeDirection.InOut, 2, PipeTransmissionMode.Byte,
+                                         PipeOptions.Asynchronous, 262144, 262144, sec);
+    }
+    Wire OpenFiles()
+    {
+        Stream s;
+        if (host)
+        {
+            s = Client(ip, "TwinBridgeCommunityV6Files");
+        }
+        else
+        {
+            var srv = ServerFiles("TwinBridgeCommunityV6Files");
+            try
+            {
+                srv.WaitForConnection();
+            }
+            catch
+            {
+                srv.Dispose();
+                throw;
+            }
+            s = srv;
+        }
+        try
+        {
+            using (var timeout = new System.Threading.Timer(delegate {
+                try
+                {
+                    s.Dispose();
+                }
+                catch
+                {
+                }
+            }, null, 6000, -1))
+            {
+                var x = new Wire(s, host, key, pin);
+                x.Put(new byte[] { 9 });
+                if (x.Get()[0] != 9)
+                    throw new IOException();
+                return x;
+            }
+        }
+        catch
+        {
+            s.Dispose();
+            throw;
+        }
+    }
+    bool SendOneFile(Wire wire, string path)
+    {
+        var info = new FileInfo(path);
+        string name = info.Name;
+        var nameBytes = System.Text.Encoding.UTF8.GetBytes(name);
+        var head = new byte[13 + nameBytes.Length];
+        head[0] = 70;
+        Buffer.BlockCopy(BitConverter.GetBytes(nameBytes.Length), 0, head, 1, 4);
+        Buffer.BlockCopy(BitConverter.GetBytes(info.Length), 0, head, 5, 8);
+        Buffer.BlockCopy(nameBytes, 0, head, 13, nameBytes.Length);
+        wire.Put(head);
+        var ack = wire.Get();
+        if (ack.Length != 6 || ack[0] != 75 || ack[1] != 0)
+        {
+            State("Flick: 对端拒绝接收 " + name);
+            return false;
+        }
+        int seq = 0;
+        using (var fs = File.OpenRead(path))
+        {
+            var buf = new byte[100 * 1024];
+            int n;
+            while ((n = fs.Read(buf, 0, buf.Length)) > 0)
+            {
+                var chunk = new byte[5 + n];
+                chunk[0] = 68;
+                Buffer.BlockCopy(BitConverter.GetBytes(seq), 0, chunk, 1, 4);
+                Buffer.BlockCopy(buf, 0, chunk, 5, n);
+                wire.Put(chunk);
+                ack = wire.Get();
+                if (ack.Length != 6 || ack[0] != 75 || ack[1] != 0 || BitConverter.ToInt32(ack, 2) != seq)
+                    throw new IOException("Flick chunk rejected");
+                seq++;
+            }
+        }
+        wire.Put(new byte[] { 69 });
+        ack = wire.Get();
+        if (ack.Length != 6 || ack[0] != 75 || ack[1] != 0)
+            throw new IOException("Flick end rejected");
+        State("Flick: 已发送 " + name + " (" + info.Length + " 字节)");
+        return true;
+    }
+    void FilesSendLoop()
+    {
+        while (!closing)
+        {
+            string[] job;
+            if (!fileQueue.TryTake(out job, 500))
+                continue;
+            int waited = 0;
+            while (!online && !closing && waited < 240)
+            {
+                T.Sleep(500);
+                waited++;
+            }
+            if (!online)
+            {
+                State("Flick: 对端离线，文件未发送");
+                continue;
+            }
+            try
+            {
+                using (var wire = OpenFiles())
+                {
+                    foreach (var path in job)
+                    {
+                        if (closing)
+                            break;
+                        try
+                        {
+                            SendOneFile(wire, path);
+                        }
+                        catch (Exception e)
+                        {
+                            State("Flick 发送失败 " + e.GetType().Name);
+                            break;
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                State("Flick 连接失败 " + e.GetType().Name);
+            }
+        }
+    }
+    static string SafeFileName(string name)
+    {
+        name = Path.GetFileName(name.Trim());
+        foreach (char c in Path.GetInvalidFileNameChars())
+            name = name.Replace(c, '_');
+        if (name == "" || name == "." || name == "..")
+            name = "received-file";
+        return name;
+    }
+    static string UniquePath(string dir, string name)
+    {
+        string path = Path.Combine(dir, name);
+        if (!File.Exists(path))
+            return path;
+        string stem = Path.GetFileNameWithoutExtension(name);
+        string ext = Path.GetExtension(name);
+        for (int i = 1; i < 1000; i++)
+        {
+            path = Path.Combine(dir, stem + " (" + i + ")" + ext);
+            if (!File.Exists(path))
+                return path;
+        }
+        return Path.Combine(dir, name + ".part");
+    }
+    void FilesRecvLoop()
+    {
+        string lastErr = "";
+        while (!closing)
+        {
+            try
+            {
+                using (var wire = OpenFiles())
+                {
+                    lastErr = "";
+                    while (!closing)
+                    {
+                        var offer = wire.Get();
+                        if (offer.Length < 13 || offer[0] != 70)
+                            throw new IOException();
+                        int nameLen = BitConverter.ToInt32(offer, 1);
+                        long total = BitConverter.ToInt64(offer, 5);
+                        if (nameLen <= 0 || nameLen > 512 || total < 0 || total > (4L << 30) ||
+                            offer.Length != 13 + nameLen)
+                            throw new IOException();
+                        string name = SafeFileName(System.Text.Encoding.UTF8.GetString(offer, 13, nameLen));
+                        string dir = Path.Combine(
+                            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                            "Downloads", "TwinBridge");
+                        Directory.CreateDirectory(dir);
+                        wire.Put(AckPkt(0, -1));
+                        string tmp = Path.Combine(dir, name + ".part");
+                        long got = 0;
+                        int expectSeq = 0;
+                        try
+                        {
+                            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+                            {
+                                while (true)
+                                {
+                                    var p = wire.Get();
+                                    if (p[0] == 69)
+                                        break;
+                                    if (p.Length < 5 || p[0] != 68 || BitConverter.ToInt32(p, 1) != expectSeq)
+                                        throw new IOException();
+                                    fs.Write(p, 5, p.Length - 5);
+                                    got += p.Length - 5;
+                                    expectSeq++;
+                                    wire.Put(AckPkt(0, expectSeq - 1));
+                                }
+                                fs.Flush(true);
+                            }
+                        }
+                        catch
+                        {
+                            try { File.Delete(tmp); } catch { }
+                            throw;
+                        }
+                        if (got != total)
+                        {
+                            try { File.Delete(tmp); } catch { }
+                            wire.Put(AckPkt(2, expectSeq));
+                            State("Flick: 接收大小不符，已丢弃 " + name);
+                            continue;
+                        }
+                        string finalPath = UniquePath(dir, name);
+                        File.Move(tmp, finalPath);
+                        wire.Put(AckPkt(0, expectSeq));
+                        State("Flick 已接收: " + finalPath);
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                if (!closing)
+                {
+                    string m = e.GetType().Name;
+                    if (m != lastErr)
+                    {
+                        State("Flick 等待连接 " + m);
+                        lastErr = m;
+                    }
+                    T.Sleep(2000);
+                }
+            }
+        }
+    }
+    void PollHotkeys()
+    {
+        bool chordNow = Down(17) && Down(18);
+        if (chordNow && !flickChordPrev && mode == Mode.Local)
+        {
+            if (Down(0x46))
+                FlickClipboardFiles();
+            else if (Down(0x57))
+                WakePeer();
+        }
+        flickChordPrev = chordNow;
+    }
+    void FlickClipboardFiles()
+    {
+        try
+        {
+            var list = Clipboard.GetFileDropList();
+            if (list == null || list.Count == 0)
+            {
+                State("Flick: 剪贴板里没有文件（先在资源管理器中复制文件）");
+                return;
+            }
+            var files = new string[list.Count];
+            list.CopyTo(files, 0);
+            if (fileQueue.TryAdd(files))
+                State("Flick: " + files.Length + " 个文件已排队发送到对端");
+            else
+                State("Flick: 发送队列已满");
+        }
+        catch (Exception e)
+        {
+            State("Flick: 读取剪贴板文件失败 " + e.GetType().Name);
+        }
+    }
+    static byte[] OwnMac()
+    {
+        try
+        {
+            foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                var t = nic.NetworkInterfaceType;
+                if (t == System.Net.NetworkInformation.NetworkInterfaceType.Loopback ||
+                    t == System.Net.NetworkInformation.NetworkInterfaceType.Tunnel ||
+                    t == System.Net.NetworkInformation.NetworkInterfaceType.Unknown)
+                    continue;
+                if (nic.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up)
+                    continue;
+                var mac = nic.GetPhysicalAddress().GetAddressBytes();
+                if (mac != null && mac.Length == 6)
+                    return mac;
+            }
+        }
+        catch
+        {
+        }
+        return null;
+    }
+    void WakePeer()
+    {
+        try
+        {
+            var macFile = Path.Combine(root, "peer-mac.txt");
+            if (!File.Exists(macFile))
+            {
+                State("唤醒: 还没有对端网卡地址，先连接一次自动记录");
+                return;
+            }
+            var mac = Convert.FromBase64String(File.ReadAllText(macFile).Trim());
+            if (mac.Length != 6)
+            {
+                State("唤醒: 对端网卡地址无效");
+                return;
+            }
+            var packet = new byte[102];
+            for (int i = 0; i < 6; i++)
+                packet[i] = 255;
+            for (int r = 0; r < 16; r++)
+                Buffer.BlockCopy(mac, 0, packet, 6 + r * 6, 6);
+            using (var udp = new UdpClient())
+            {
+                udp.EnableBroadcast = true;
+                udp.Send(packet, packet.Length, new IPEndPoint(IPAddress.Broadcast, 9));
+                udp.Send(packet, packet.Length, new IPEndPoint(IPAddress.Broadcast, 7));
+            }
+            State("唤醒: 已发送唤醒包到对端网卡");
+        }
+        catch (Exception e)
+        {
+            State("唤醒失败 " + e.GetType().Name);
+        }
+    }
     sealed class Inbox
     {
         public readonly BlockingCollection<byte[]> events = new BlockingCollection<byte[]>(1024);
@@ -352,6 +713,17 @@ class Bridge : Control
                     });
                     online = true;
                     State("已连接");
+                    try
+                    {
+                        var mac = OwnMac();
+                        if (mac != null)
+                        {
+                            int lo = BitConverter.ToInt32(mac, 0);
+                            int hi = mac[4] | (mac[5] << 8);
+                            Post(Packet(9, lo, hi));
+                        }
+                    }
+                    catch { }
                     Run(delegate {
                         try
                         {
@@ -1120,6 +1492,7 @@ class Bridge : Control
     }
     void Tick()
     {
+        PollHotkeys();
         if (!online)
         {
             armed = edge = confirmed = false;
@@ -1360,6 +1733,18 @@ class Bridge : Control
             }
             return;
         }
+        if (t == 9)
+        {
+            try
+            {
+                var mac = new byte[6];
+                Buffer.BlockCopy(BitConverter.GetBytes(V(p, 0)), 0, mac, 0, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes(V(p, 1)), 0, mac, 4, 2);
+                File.WriteAllText(Path.Combine(root, "peer-mac.txt"), Convert.ToBase64String(mac));
+            }
+            catch { }
+            return;
+        }
         if (t == 2)
         {
             Reset(V(p, 0), false);
@@ -1488,6 +1873,8 @@ class Bridge : Control
         watch.Start();
         State("等待连接");
         Run(Loop);
+        Run(FilesRecvLoop);
+        Run(FilesSendLoop);
         if (!File.Exists(Path.Combine(root, "clipboard.enabled")))
             return;
         var clipThread = new T(ClipLoop) { IsBackground = true };

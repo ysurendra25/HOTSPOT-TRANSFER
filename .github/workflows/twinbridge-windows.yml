@@ -1,0 +1,27 @@
+name: Build TwinBridge Windows app (check)
+
+on:
+  push:
+    paths:
+      - 'twinbridge/**'
+      - '.github/workflows/twinbridge-windows.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build TwinBridge.exe
+        shell: pwsh
+        working-directory: twinbridge
+        run: |
+          ./build.ps1
+          if (-not (Test-Path TwinBridge.exe)) { throw 'TwinBridge.exe was not produced.' }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: TwinBridge-windows-x64
+          path: twinbridge/TwinBridge.exe
+          if-no-files-found: error
