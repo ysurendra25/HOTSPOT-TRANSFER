@@ -272,6 +272,54 @@ final class HelperClient {
         return found.get();
     }
 
+    /** Round-trip time to the helper in ms, or -1 when it did not answer. Shown on Overview. */
+    static long pingLatencyMs(HelperLink link) {
+        long started = System.nanoTime();
+        int code = answers(link, 2500, 4000);
+        if (code != 200 && code != 404) return -1;
+        return Math.max(1L, (System.nanoTime() - started) / 1_000_000L);
+    }
+
+    /** One remote-input event for the helper's POST /input handler (Remote tab). Never on the main thread. */
+    static Response postInput(HelperLink link, JSONObject event) throws IOException {
+        byte[] body = event.toString().getBytes(StandardCharsets.UTF_8);
+        return request("POST", link.url("/input"), body, 2000, 5000, 1);
+    }
+
+    /** A clipboard snapshot from the Windows helper, with the same fields as DeskStore's. */
+    static final class HelperClipboard {
+        final String text;
+        final String source;
+        final long version;
+        final long updatedAt;
+        HelperClipboard(String text, String source, long version, long updatedAt) {
+            this.text = text == null ? "" : text;
+            this.source = source == null ? "" : source;
+            this.version = version;
+            this.updatedAt = updatedAt;
+        }
+    }
+
+    static HelperClipboard parseClipboard(String json) {
+        JSONObject data = new JSONObject();
+        try { data = new JSONObject(json); } catch (Exception ignored) { }
+        return new HelperClipboard(data.optString("text", ""), data.optString("source", ""),
+                data.optLong("version", 0L), data.optLong("updatedAt", 0L));
+    }
+
+    static HelperClipboard getClipboard(HelperLink link) throws IOException, HelperException {
+        Response response = request("GET", link.url("/clipboard"), null, 2500, 6000, 2);
+        if (!response.ok()) throw new HelperException(errorMessage(response.status, response.body), response.status);
+        return parseClipboard(response.body);
+    }
+
+    static void postClipboard(HelperLink link, String text, String source) throws IOException, HelperException {
+        JSONObject payload = new JSONObject().put("text", text).put("source", source);
+        byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+        Response response = request("POST", link.url("/clipboard"), body, 2500, 6000, 2);
+        if (!response.ok()) throw new HelperException(errorMessage(response.status, response.body), response.status);
+    }
+
     /** One page of the helper's shared-folder listing. */
     static final class FilesPage {
         final List<JSONObject> files = new ArrayList<>();

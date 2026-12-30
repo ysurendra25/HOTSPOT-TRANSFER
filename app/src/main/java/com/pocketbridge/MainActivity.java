@@ -15,12 +15,14 @@ import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.Switch;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.BaseAdapter;
@@ -82,6 +84,25 @@ public final class MainActivity extends Activity {
     private com.journeyapps.barcodescanner.DecoratedBarcodeView qrScannerView;
     private TextView qrScannerStatus;
     private final java.util.Set<String> seenQrFrames = new java.util.HashSet<>();
+    private TextView pairedStatusText;
+    private TextView clipboardStatusText;
+    private EditText clipboardInput;
+    private TextView deskNotificationsText;
+    private TextView remoteStatusText;
+    private final RemoteInput.Cursor remoteCursor = new RemoteInput.Cursor();
+    private volatile HelperLink remoteHelper;
+    private final ExecutorService remoteWorker = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "PocketBridge-remote");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final java.util.concurrent.atomic.AtomicReference<JSONObject> pendingRemoteMove =
+            new java.util.concurrent.atomic.AtomicReference<>();
+    private final java.util.concurrent.atomic.AtomicBoolean remoteMoveDrain =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final android.os.Handler remoteHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private ClipboardManager.OnPrimaryClipChangedListener clipboardListener;
+    private boolean clipboardListenerRegistered;
     private TextView cloneStatus;
     private LinearLayout cloneApps;
     private boolean syncingHelperLinks;
@@ -154,6 +175,7 @@ public final class MainActivity extends Activity {
         else registerReceiver(statusReceiver, filter);
         receiverRegistered = true;
         sendServiceCommand(ShareSessionService.ACTION_QUERY);
+        registerClipboardListener();
     }
 
     @Override protected void onResume() {
@@ -181,6 +203,7 @@ public final class MainActivity extends Activity {
             laptopView = null;
         }
         background.shutdownNow();
+        remoteWorker.shutdownNow();
         chatWorker.shutdownNow();
         phoneUploadQueue.shutdown();
         super.onDestroy();
@@ -192,6 +215,7 @@ public final class MainActivity extends Activity {
             unregisterReceiver(statusReceiver);
             receiverRegistered = false;
         }
+        unregisterClipboardListener();
         super.onStop();
     }
 
@@ -243,19 +267,27 @@ public final class MainActivity extends Activity {
         ScrollView chatScroll = new ScrollView(this);
         LinearLayout chatContent = tabColumn();
         chatScroll.addView(chatContent);
+        ScrollView remoteScroll = new ScrollView(this);
+        LinearLayout remoteContent = tabColumn();
+        remoteScroll.addView(remoteContent);
+        ScrollView deskScroll = new ScrollView(this);
+        LinearLayout deskContent = tabColumn();
+        deskScroll.addView(deskContent);
         ScrollView cloneScroll = new ScrollView(this);
         LinearLayout cloneContent = tabColumn();
         cloneScroll.addView(cloneContent);
         tabHost.addView(connectScroll);
         tabHost.addView(screenScroll);
         tabHost.addView(libraryScroll);
-        tabHost.addView(chatScroll);
+        tabHost.addView(remoteScroll);
+        tabHost.addView(deskScroll);
         tabHost.addView(cloneScroll);
         screenScroll.setVisibility(View.GONE);
         libraryScroll.setVisibility(View.GONE);
-        chatScroll.setVisibility(View.GONE);
+        remoteScroll.setVisibility(View.GONE);
+        deskScroll.setVisibility(View.GONE);
         cloneScroll.setVisibility(View.GONE);
-        this.tabViews = new ScrollView[]{connectScroll, screenScroll, libraryScroll, chatScroll, cloneScroll};
+        this.tabViews = new ScrollView[]{connectScroll, screenScroll, libraryScroll, remoteScroll, deskScroll, cloneScroll};
 
         statusText = new TextView(this);
         statusText.setText("Ready when you are");
@@ -263,6 +295,53 @@ public final class MainActivity extends Activity {
         statusText.setTextSize(17);
         statusText.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         addCard(content, "STATUS", statusText);
+
+        pairedStatusText = new TextView(this);
+        pairedStatusText.setTextColor(COLOR_INK);
+        pairedStatusText.setTextSize(14);
+        LinearLayout pairedButtons = new LinearLayout(this);
+        pairedButtons.setOrientation(LinearLayout.HORIZONTAL);
+        Button checkPair = button("Check paired computer", COLOR_GREEN);
+        checkPair.setOnClickListener(v -> checkPairedComputer());
+        Button forgetPair = button("Forget pairing", COLOR_SOFT);
+        forgetPair.setTextColor(COLOR_INK);
+        forgetPair.setOnClickListener(v -> forgetPairing());
+        LinearLayout.LayoutParams pairLeft = new LinearLayout.LayoutParams(0, -2, 1f);
+        pairLeft.rightMargin = dp(6);
+        LinearLayout.LayoutParams pairRight = new LinearLayout.LayoutParams(0, -2, 1f);
+        pairRight.leftMargin = dp(6);
+        pairedButtons.addView(checkPair, pairLeft);
+        pairedButtons.addView(forgetPair, pairRight);
+        LinearLayout pairedColumn = new LinearLayout(this);
+        pairedColumn.setOrientation(LinearLayout.VERTICAL);
+        pairedStatusText.setPadding(0, 0, 0, dp(8));
+        pairedColumn.addView(pairedStatusText, matchWrap());
+        pairedColumn.addView(pairedButtons, matchWrap());
+        addCard(content, "PAIRED COMPUTER", pairedColumn);
+        refreshPairedCard();
+
+        LinearLayout featuresColumn = new LinearLayout(this);
+        featuresColumn.setOrientation(LinearLayout.VERTICAL);
+        String[][] featureRows = {
+                {DeskStore.FEATURE_FILES, "Files in the laptop browser"},
+                {DeskStore.FEATURE_SCREEN, "Phone screen to the laptop"},
+                {DeskStore.FEATURE_CLIPBOARD, "Shared clipboard (copy / paste both ways)"},
+                {DeskStore.FEATURE_NOTIFICATIONS, "Phone notifications on the laptop"},
+                {DeskStore.FEATURE_REMOTE, "Phone touchpad and keyboard (Remote tab)"}};
+        for (String[] row : featureRows) {
+            final String key = row[0];
+            Switch toggle = new Switch(this);
+            toggle.setText(row[1]);
+            toggle.setTextColor(COLOR_INK);
+            toggle.setTextSize(14);
+            toggle.setChecked(DeskStore.featureEnabled(this, key));
+            toggle.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                DeskStore.setFeatureEnabled(this, key, isChecked);
+                Toast.makeText(this, row[1] + (isChecked ? " on" : " off"), Toast.LENGTH_SHORT).show();
+            });
+            featuresColumn.addView(toggle, matchWrap());
+        }
+        addCard(content, "DESK FEATURES · OFF MEANS OFF", featuresColumn);
 
         // Mode choice: the two ways the laptop can reach this phone.
         modeText = new TextView(this);
@@ -576,7 +655,10 @@ public final class MainActivity extends Activity {
 
         content = libraryContent;
         buildLibraryTab(content);
-        content = chatContent;
+        content = remoteContent;
+        buildRemoteTab(content);
+        content = deskContent;
+        buildDeskTab(content);
         buildChatTab(content);
         content = cloneContent;
         buildCloneTab(content);
@@ -687,15 +769,15 @@ public final class MainActivity extends Activity {
         return column;
     }
 
-    /** Bottom navigation for the five primary PocketBridge sections. */
+    /** Bottom navigation: the TwinDesk phone pages (Overview, Screen, Files, Remote, Desk) plus Clone. */
     private View buildBottomBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(COLOR_SURFACE);
         bar.setPadding(dp(4), dp(8), dp(4), dp(10));
         bar.setElevation(dp(8));
-        int[] icons = {R.drawable.ic_tab_connect, R.drawable.ic_tab_screen, R.drawable.ic_tab_library, R.drawable.ic_tab_chat, R.drawable.ic_tab_clone};
-        String[] labels = {"Connect", "Screen", "Library", "Chat", "Clone"};
+        int[] icons = {R.drawable.ic_tab_connect, R.drawable.ic_tab_screen, R.drawable.ic_tab_library, R.drawable.ic_tab_remote, R.drawable.ic_tab_desk, R.drawable.ic_tab_clone};
+        String[] labels = {"Overview", "Screen", "Files", "Remote", "Desk", "Clone"};
         tabButtons = new Button[labels.length];
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
@@ -721,7 +803,7 @@ public final class MainActivity extends Activity {
     private void showTab(int index) {
         if (tabViews == null) return;
         for (int i = 0; i < tabViews.length; i++) tabViews[i].setVisibility(i == index ? View.VISIBLE : View.GONE);
-        if (index == 3) {
+        if (index == 4) {
             refreshChat();
             if (chatNeedsBottomScroll && chatMessageScroll != null) chatMessageScroll.post(() -> {
                 chatMessageScroll.scrollTo(0, chatList.getBottom());
@@ -736,15 +818,596 @@ public final class MainActivity extends Activity {
             }
         }
         if (index == 1 || index == 2) syncHelperLinkFields();
-        if (index == 3) {
+        if (index == 0) refreshPairedCard();
+        if (index == 4) {
             refreshChat();
+            refreshDesk();
             chatHandler.removeCallbacks(chatPoll);
             chatHandler.postDelayed(chatPoll, 2500);
         } else {
             chatHandler.removeCallbacks(chatPoll);
         }
         if (index == 1) refreshScreenButton();
-        if (index == 4) refreshCloneTab();
+        if (index == 5) refreshCloneTab();
+    }
+
+
+    // ------------------------------------------------------------ Overview: pairing
+
+    private void refreshPairedCard() {
+        if (pairedStatusText == null) return;
+        String raw = getSavedHelperLink();
+        if (raw == null || raw.trim().isEmpty()) {
+            pairedStatusText.setText("No computer paired yet.\nStart PocketBridge Windows Control on the laptop, "
+                    + "then paste its printed link in Screen or Files. Paste once — it is remembered here.");
+            return;
+        }
+        HelperLink parsed = HelperLink.tryParse(raw);
+        pairedStatusText.setText(parsed == null
+                ? "A computer link is saved. Press Check to verify it."
+                : "Paired computer\n" + parsed.display() + "\nPress Check for its live link and delay.");
+    }
+
+    private void checkPairedComputer() {
+        String raw = getSavedHelperLink();
+        if (raw == null || raw.trim().isEmpty()) {
+            Toast.makeText(this, "No computer paired yet. Paste the helper link in Screen or Files first.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (pairedStatusText != null) pairedStatusText.setText("Checking the paired computer…");
+        background.execute(() -> {
+            try {
+                HelperLink link = HelperClient.resolve(raw,
+                        message -> runOnUiThread(() -> {
+                            if (pairedStatusText != null) pairedStatusText.setText(message);
+                        }));
+                long latency = HelperClient.pingLatencyMs(link);
+                String via = "same network";
+                String mode = modeText == null ? "" : modeText.getText().toString().toLowerCase(java.util.Locale.ROOT);
+                if (mode.contains("hotspot")) via = "Phone hotspot";
+                else if (mode.contains("wi-fi")) via = "Wi-Fi";
+                final String line = latency > 0
+                        ? "Windows PC · " + latency + " ms · " + via + "\n" + link.base()
+                        : "Windows PC answered at " + link.base() + " but no timing came back.";
+                adoptResolvedHelper(raw, link);
+                remoteHelper = link;
+                runOnUiThread(() -> {
+                    if (pairedStatusText != null) pairedStatusText.setText(line);
+                });
+            } catch (Exception error) {
+                String message = error.getMessage() == null ? "Could not reach the paired computer." : error.getMessage();
+                runOnUiThread(() -> {
+                    if (pairedStatusText != null) pairedStatusText.setText(message);
+                });
+            }
+        });
+    }
+
+    private void forgetPairing() {
+        getPreferences(MODE_PRIVATE).edit().putString("laptop_helper_link", "").apply();
+        MediaHttpServer.setLaptopHelperLink("");
+        HelperClient.forget();
+        remoteHelper = null;
+        syncHelperLinkFields();
+        refreshPairedCard();
+        Toast.makeText(this, "Pairing forgotten. Paste a new helper link in Screen or Files to pair again.",
+                Toast.LENGTH_LONG).show();
+    }
+
+    private HelperLink resolveHelper(String raw) throws Exception {
+        HelperLink parsed = HelperLink.tryParse(raw);
+        if (parsed != null && !parsed.isLoopback()) return parsed;
+        return HelperClient.resolve(raw, null);
+    }
+
+    // ------------------------------------------------------------ Remote tab
+
+    private void buildRemoteTab(LinearLayout parent) {
+        TextView heading = new TextView(this);
+        heading.setText("Use this phone as the laptop's touchpad and keyboard. "
+                + "Drag to move, tap to click, hold for right-click, two fingers to scroll.");
+        heading.setTextColor(COLOR_MUTED);
+        heading.setTextSize(13);
+        heading.setLineSpacing(dp(3), 1f);
+        heading.setPadding(dp(4), 0, dp(4), dp(12));
+        parent.addView(heading);
+
+        remoteStatusText = new TextView(this);
+        remoteStatusText.setText("Paste the Windows helper link on the Overview, Screen or Files tab once, "
+                + "then this pad drives the laptop directly.");
+        remoteStatusText.setTextColor(COLOR_MUTED);
+        remoteStatusText.setTextSize(13);
+        remoteStatusText.setPadding(dp(4), 0, dp(4), dp(10));
+        parent.addView(remoteStatusText);
+
+        View pad = new View(this);
+        pad.setBackgroundColor(COLOR_SURFACE);
+        pad.setContentDescription("Touchpad. Drag to move the laptop cursor, tap to click, hold for right click, two fingers scroll.");
+        pad.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(230)));
+        final float[] lastTouch = new float[2];
+        final boolean[] gestureMoved = new boolean[]{false};
+        final long[] gestureDownAt = new long[1];
+        final float[] scrollAccum = new float[1];
+        final Runnable[] longPress = new Runnable[1];
+        longPress[0] = () -> {
+            if (!gestureMoved[0]) {
+                gestureMoved[0] = true;
+                sendRemoteEvent(RemoteInput.click(remoteCursor.x, remoteCursor.y, "right", false), true);
+            }
+        };
+        pad.setOnTouchListener((view, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    lastTouch[0] = event.getX();
+                    lastTouch[1] = event.getY();
+                    gestureMoved[0] = false;
+                    gestureDownAt[0] = System.currentTimeMillis();
+                    scrollAccum[0] = 0;
+                    remoteHandler.removeCallbacks(longPress[0]);
+                    remoteHandler.postDelayed(longPress[0], 600);
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (event.getPointerCount() >= 2) {
+                        remoteHandler.removeCallbacks(longPress[0]);
+                        gestureMoved[0] = true;
+                        scrollAccum[0] += event.getY() - lastTouch[1];
+                        lastTouch[1] = event.getY();
+                        if (Math.abs(scrollAccum[0]) > 48) {
+                            int delta = scrollAccum[0] < 0 ? -3 : 3;
+                            scrollAccum[0] = 0;
+                            sendRemoteEvent(RemoteInput.scroll(remoteCursor.x, remoteCursor.y, delta), false);
+                        }
+                        return true;
+                    }
+                    float dx = event.getX() - lastTouch[0];
+                    float dy = event.getY() - lastTouch[1];
+                    lastTouch[0] = event.getX();
+                    lastTouch[1] = event.getY();
+                    if (Math.abs(dx) + Math.abs(dy) > 2) {
+                        gestureMoved[0] = true;
+                        remoteHandler.removeCallbacks(longPress[0]);
+                    }
+                    remoteCursor.drag(dx, dy, Math.max(1, view.getWidth()), Math.max(1, view.getHeight()), 1.5);
+                    queueRemoteMove();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    remoteHandler.removeCallbacks(longPress[0]);
+                    if (!gestureMoved[0] && event.getPointerCount() == 1
+                            && System.currentTimeMillis() - gestureDownAt[0] < 400) {
+                        sendRemoteEvent(RemoteInput.click(remoteCursor.x, remoteCursor.y, "left", false), true);
+                    }
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    remoteHandler.removeCallbacks(longPress[0]);
+                    return true;
+                default:
+                    return false;
+            }
+        });
+        TextView padHint = new TextView(this);
+        // (the touch listener above always returns from inside its switch)
+        padHint.setText("TOUCHPAD — drag here (scroll the page from outside the pad)");
+        padHint.setTextColor(COLOR_MUTED);
+        padHint.setTextSize(11);
+        padHint.setGravity(Gravity.CENTER);
+        padHint.setClickable(false);
+        padHint.setFocusable(false);
+        parent.addView(padHint, matchWrap());
+        parent.addView(pad, matchWrap());
+
+        parent.addView(remoteButtonRow(new String[]{"Left click", "Right click", "Middle"},
+                new JSONObject[]{
+                        RemoteInput.click(remoteCursor.x, remoteCursor.y, "left", false),
+                        RemoteInput.click(remoteCursor.x, remoteCursor.y, "right", false),
+                        RemoteInput.click(remoteCursor.x, remoteCursor.y, "middle", false)}));
+        parent.addView(remoteButtonRow(new String[]{"Scroll up", "Scroll down", "Double-click"},
+                new JSONObject[]{
+                        RemoteInput.scroll(remoteCursor.x, remoteCursor.y, 3),
+                        RemoteInput.scroll(remoteCursor.x, remoteCursor.y, -3),
+                        RemoteInput.click(remoteCursor.x, remoteCursor.y, "left", true)}));
+        parent.addView(remoteButtonRow(new String[]{"Esc", "Tab", "Enter", "Backspace"},
+                new JSONObject[]{
+                        RemoteInput.key("Escape", false, false, false, false),
+                        RemoteInput.key("Tab", false, false, false, false),
+                        RemoteInput.key("Enter", false, false, false, false),
+                        RemoteInput.key("Backspace", false, false, false, false)}));
+        parent.addView(remoteButtonRow(new String[]{"←", "↑", "↓", "→"},
+                new JSONObject[]{
+                        RemoteInput.key("ArrowLeft", false, false, false, false),
+                        RemoteInput.key("ArrowUp", false, false, false, false),
+                        RemoteInput.key("ArrowDown", false, false, false, false),
+                        RemoteInput.key("ArrowRight", false, false, false, false)}));
+        parent.addView(remoteButtonRow(new String[]{"Ctrl+C", "Ctrl+V", "Ctrl+A", "Alt+Tab"},
+                new JSONObject[]{
+                        RemoteInput.text("c", true, false, false, false),
+                        RemoteInput.text("v", true, false, false, false),
+                        RemoteInput.text("a", true, false, false, false),
+                        RemoteInput.key("Tab", false, true, false, false)}));
+
+        EditText typeInput = new EditText(this);
+        typeInput.setSingleLine(true);
+        typeInput.setHint("Type text on the laptop");
+        typeInput.setTextSize(14);
+        parent.addView(typeInput, matchWrap());
+        Button typeButton = button("Type on laptop", COLOR_GREEN);
+        typeButton.setOnClickListener(v -> {
+            String text = typeInput.getText().toString();
+            if (text.isEmpty()) return;
+            sendRemoteEvent(RemoteInput.text(text, false, false, false, false), true);
+        });
+        parent.addView(typeButton, matchWrap());
+
+        Button screenControls = button("Open laptop screen controls", COLOR_SOFT);
+        screenControls.setTextColor(COLOR_INK);
+        screenControls.setOnClickListener(v -> showTab(1));
+        parent.addView(screenControls, matchWrap());
+    }
+
+    private LinearLayout remoteButtonRow(String[] labels, JSONObject[] events) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < labels.length; i++) {
+            final JSONObject event = events[i];
+            Button tap = button(labels[i], COLOR_SOFT);
+            tap.setTextColor(COLOR_INK);
+            tap.setTextSize(12);
+            // Click/scroll events must carry the cursor where it is now, not where
+            // it was when the page was built, so re-stamp x/y for positional events.
+            tap.setOnClickListener(v -> {
+                JSONObject live = event;
+                try { live = new JSONObject(event.toString()); } catch (Exception ignored) { }
+                String type = live.optString("type", "");
+                if (type.equals("click") || type.equals("dblclick") || type.equals("scroll") || type.equals("move")) {
+                    live.put("x", remoteCursor.x);
+                    live.put("y", remoteCursor.y);
+                }
+                sendRemoteEvent(live, true);
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1f);
+            params.leftMargin = i == 0 ? 0 : dp(3);
+            params.rightMargin = i == labels.length - 1 ? 0 : dp(3);
+            row.addView(tap, params);
+        }
+        LinearLayout.LayoutParams rowParams = matchWrap();
+        rowParams.topMargin = dp(6);
+        row.setLayoutParams(rowParams);
+        return row;
+    }
+
+    private void setRemoteStatus(String message) {
+        if (remoteStatusText == null) return;
+        runOnUiThread(() -> {
+            if (remoteStatusText != null && !isFinishing()) remoteStatusText.setText(message);
+        });
+    }
+
+    /** Latest-move coalescing: a drag sends the newest position, never a backlog. */
+    private void queueRemoteMove() {
+        pendingRemoteMove.set(remoteCursor.moveJson());
+        if (!remoteMoveDrain.compareAndSet(false, true)) return;
+        remoteWorker.execute(() -> {
+            try {
+                JSONObject next;
+                while ((next = pendingRemoteMove.getAndSet(null)) != null) {
+                    postRemoteEvent(next, false);
+                }
+            } finally {
+                remoteMoveDrain.set(false);
+                if (pendingRemoteMove.get() != null) queueRemoteMove();
+            }
+        });
+    }
+
+    private void sendRemoteEvent(JSONObject event, boolean announce) {
+        remoteWorker.execute(() -> postRemoteEvent(event, announce));
+    }
+
+    private void postRemoteEvent(JSONObject event, boolean announce) {
+        if (!DeskStore.featureEnabled(this, DeskStore.FEATURE_REMOTE)) {
+            if (announce) setRemoteStatus("Remote is switched off on the Overview tab.");
+            return;
+        }
+        String raw = getSavedHelperLink();
+        if (raw == null || raw.trim().isEmpty()) {
+            if (announce) setRemoteStatus("No computer paired yet. Paste the Windows helper link on the Overview, Screen or Files tab.");
+            return;
+        }
+        try {
+            HelperLink link = remoteHelper;
+            if (link == null) {
+                link = resolveHelper(raw);
+                remoteHelper = link;
+            }
+            HelperClient.Response response = HelperClient.postInput(link, event);
+            if (!response.ok() && announce) {
+                remoteHelper = null;
+                setRemoteStatus(HelperClient.errorMessage(response.status, response.body));
+            }
+        } catch (Exception error) {
+            remoteHelper = null;
+            if (announce) {
+                setRemoteStatus(error instanceof java.io.IOException
+                        ? HelperClient.networkMessage((java.io.IOException) error)
+                        : String.valueOf(error.getMessage()));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ Desk tab
+
+    private void buildDeskTab(LinearLayout parent) {
+        TextView heading = new TextView(this);
+        heading.setText("One desk: copy on either side and paste on the other, and see this phone's "
+                + "notifications here and on the laptop. The chat below is the drop between the two devices.");
+        heading.setTextColor(COLOR_MUTED);
+        heading.setTextSize(13);
+        heading.setLineSpacing(dp(3), 1f);
+        heading.setPadding(dp(4), 0, dp(4), dp(12));
+        parent.addView(heading);
+
+        clipboardInput = new EditText(this);
+        clipboardInput.setHint("Clipboard text shared with the laptop");
+        clipboardInput.setMinLines(2);
+        clipboardInput.setMaxLines(8);
+        clipboardInput.setTextSize(14);
+        clipboardStatusText = new TextView(this);
+        clipboardStatusText.setTextColor(COLOR_MUTED);
+        clipboardStatusText.setTextSize(12);
+        clipboardStatusText.setPadding(0, dp(6), 0, dp(8));
+
+        Button pullClipboard = button("Get laptop clipboard", COLOR_GREEN);
+        pullClipboard.setOnClickListener(v -> pullHelperClipboard());
+        Button copyShared = button("Copy shared text on this phone", COLOR_SOFT);
+        copyShared.setTextColor(COLOR_GREEN);
+        copyShared.setOnClickListener(v -> {
+            String text = clipboardInput.getText().toString();
+            String clean = DeskStore.sanitiseClipboard(text);
+            if (clean == null) {
+                clean = DeskStore.sanitiseClipboard(DeskStore.clipboard(this).text);
+            }
+            if (clean == null) {
+                Toast.makeText(this, "Nothing to copy yet. Copy text on the phone or pull the laptop clipboard.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            DeskStore.setClipboard(this, clean, "phone");
+            applySharedClipboardToPhone(clean);
+            pushClipboardToHelper(clean);
+            refreshDesk();
+            Toast.makeText(this, "Copied on this phone. Paste anywhere.", Toast.LENGTH_SHORT).show();
+        });
+        Button sendClipboard = button("Send phone clipboard to laptop", COLOR_SOFT);
+        sendClipboard.setTextColor(COLOR_INK);
+        sendClipboard.setOnClickListener(v -> {
+            String clean = DeskStore.sanitiseClipboard(readPhoneClipboard());
+            if (clean == null) {
+                Toast.makeText(this, "Copy something on this phone first.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            DeskStore.setClipboard(this, clean, "phone");
+            pushClipboardToHelper(clean);
+            refreshDesk();
+            Toast.makeText(this, "Sent to the laptop clipboard.", Toast.LENGTH_SHORT).show();
+        });
+
+        LinearLayout clipboardColumn = new LinearLayout(this);
+        clipboardColumn.setOrientation(LinearLayout.VERTICAL);
+        clipboardColumn.addView(clipboardInput, matchWrap());
+        clipboardColumn.addView(clipboardStatusText, matchWrap());
+        clipboardColumn.addView(pullClipboard, matchWrap());
+        clipboardColumn.addView(copyShared, matchWrap());
+        clipboardColumn.addView(sendClipboard, matchWrap());
+        addCard(parent, "SHARED CLIPBOARD", clipboardColumn);
+
+        deskNotificationsText = new TextView(this);
+        deskNotificationsText.setTextColor(COLOR_INK);
+        deskNotificationsText.setTextSize(13);
+        deskNotificationsText.setLineSpacing(dp(3), 1f);
+        Button allowNotifications = button("Allow notification access", COLOR_GREEN);
+        allowNotifications.setOnClickListener(v -> openNotificationAccess());
+        Button refreshNotifications = button("Refresh notifications", COLOR_SOFT);
+        refreshNotifications.setTextColor(COLOR_GREEN);
+        refreshNotifications.setOnClickListener(v -> refreshDesk());
+        Button clearNotifications = button("Clear mirrored list", COLOR_SOFT);
+        clearNotifications.setTextColor(COLOR_INK);
+        clearNotifications.setOnClickListener(v -> {
+            DeskStore.clearNotifications(this);
+            refreshDesk();
+        });
+        LinearLayout notificationsColumn = new LinearLayout(this);
+        notificationsColumn.setOrientation(LinearLayout.VERTICAL);
+        notificationsColumn.addView(deskNotificationsText, matchWrap());
+        notificationsColumn.addView(allowNotifications, matchWrap());
+        notificationsColumn.addView(refreshNotifications, matchWrap());
+        notificationsColumn.addView(clearNotifications, matchWrap());
+        addCard(parent, "PHONE NOTIFICATIONS", notificationsColumn);
+        refreshDesk();
+    }
+
+    private void refreshDesk() {
+        if (clipboardInput != null) {
+            DeskStore.Clipboard clip = DeskStore.clipboard(this);
+            if (!clipboardInput.isFocused()) clipboardInput.setText(clip.text);
+            if (clipboardStatusText != null) {
+                clipboardStatusText.setText(clip.version == 0
+                        ? "Nothing shared yet. Copy on this phone or on the laptop."
+                        : "From " + clip.source + " · shared copy #" + clip.version);
+            }
+        }
+        if (deskNotificationsText != null) {
+            StringBuilder out = new StringBuilder();
+            out.append(notificationAccessText()).append("\n\n");
+            JSONArray items = DeskStore.notifications(this);
+            if (items.length() == 0) {
+                out.append("No notifications mirrored yet. When notification access is on, "
+                        + "notifications from other apps appear here and in the laptop browser's Desk tab.");
+            } else {
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject item = items.optJSONObject(i);
+                    if (item == null) continue;
+                    String title = item.optString("title", "");
+                    String text = item.optString("text", "");
+                    if (title.isEmpty()) title = "(no title)";
+                    out.append(title);
+                    if (!text.isEmpty()) out.append(" — ").append(text);
+                    out.append("\n");
+                }
+            }
+            deskNotificationsText.setText(out.toString().trim());
+        }
+    }
+
+    private String notificationAccessText() {
+        try {
+            String enabled = android.provider.Settings.Secure.getString(getContentResolver(),
+                    "enabled_notification_listeners");
+            boolean on = enabled != null && enabled.contains(getPackageName());
+            return on
+                    ? "Notification access: on — new phone notifications appear here and on the laptop."
+                    : "Notification access: off — press Allow notification access, then turn on PocketBridge.";
+        } catch (Exception ignored) {
+            return "Notification access: unknown on this phone.";
+        }
+    }
+
+    private void openNotificationAccess() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+        } catch (Exception failed) {
+            try {
+                Intent details = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", getPackageName(), null));
+                startActivity(details);
+            } catch (Exception ignored) {
+                Toast.makeText(this, "Open Android Settings → Apps → PocketBridge → Notification access.",
+                        Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ clipboard sync plumbing
+
+    private void registerClipboardListener() {
+        if (clipboardListenerRegistered) return;
+        try {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard == null) return;
+            if (clipboardListener == null) {
+                clipboardListener = () -> onPhoneClipboardChanged(clipboard);
+            }
+            clipboard.addPrimaryClipChangedListener(clipboardListener);
+            clipboardListenerRegistered = true;
+        } catch (Throwable ignored) { }
+    }
+
+    private void unregisterClipboardListener() {
+        if (!clipboardListenerRegistered) return;
+        try {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard != null && clipboardListener != null) {
+                clipboard.removePrimaryClipChangedListener(clipboardListener);
+            }
+        } catch (Exception ignored) { }
+        clipboardListenerRegistered = false;
+    }
+
+    private void onPhoneClipboardChanged(ClipboardManager clipboard) {
+        try {
+            if (!DeskStore.featureEnabled(this, DeskStore.FEATURE_CLIPBOARD)) return;
+            String clean = DeskStore.sanitiseClipboard(readPhoneClipboard(clipboard));
+            if (clean == null) return;
+            if (clean.equals(DeskStore.clipboard(this).text)) return;
+            DeskStore.setClipboard(this, clean, "phone");
+            pushClipboardToHelper(clean);
+            runOnUiThread(this::refreshDesk);
+        } catch (Exception ignored) { }
+    }
+
+    private String readPhoneClipboard() {
+        try {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            return clipboard == null ? "" : readPhoneClipboard(clipboard);
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private String readPhoneClipboard(ClipboardManager clipboard) {
+        ClipData clip = clipboard.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) return "";
+        CharSequence text = clip.getItemAt(0).getText();
+        return text == null ? "" : text.toString();
+    }
+
+    private void applySharedClipboardToPhone(String text) {
+        try {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("PocketBridge clipboard", text));
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void pushClipboardToHelper(String text) {
+        String raw = getSavedHelperLink();
+        if (raw == null || raw.trim().isEmpty()) return;
+        if (!DeskStore.featureEnabled(this, DeskStore.FEATURE_CLIPBOARD)) return;
+        background.execute(() -> {
+            try {
+                HelperLink link = resolveHelper(raw);
+                remoteHelper = link;
+                HelperClient.postClipboard(link, text, "phone");
+            } catch (Exception ignored) {
+                // The listener must stay silent; the Desk page's buttons report problems.
+            }
+        });
+    }
+
+    private void pullHelperClipboard() {
+        String raw = getSavedHelperLink();
+        if (raw == null || raw.trim().isEmpty()) {
+            Toast.makeText(this, "No computer paired yet. Paste the helper link on the Overview first.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (clipboardStatusText != null) clipboardStatusText.setText("Asking the laptop…");
+        background.execute(() -> {
+            try {
+                HelperLink link = resolveHelper(raw);
+                adoptResolvedHelper(raw, link);
+                remoteHelper = link;
+                HelperClient.HelperClipboard remote = HelperClient.getClipboard(link);
+                String clean = DeskStore.sanitiseClipboard(remote.text);
+                if (clean == null) {
+                    runOnUiThread(() -> {
+                        if (clipboardStatusText != null) {
+                            clipboardStatusText.setText("The laptop clipboard is empty. Copy something on the laptop first.");
+                        }
+                    });
+                    return;
+                }
+                if (clean.equals(DeskStore.clipboard(this).text)) {
+                    runOnUiThread(() -> {
+                        if (clipboardStatusText != null) clipboardStatusText.setText("Already up to date.");
+                    });
+                    return;
+                }
+                DeskStore.setClipboard(this, clean, "laptop");
+                runOnUiThread(() -> {
+                    applySharedClipboardToPhone(clean);
+                    refreshDesk();
+                    if (clipboardStatusText != null) {
+                        clipboardStatusText.setText("Copied from the laptop — paste it anywhere on this phone.");
+                    }
+                });
+            } catch (Exception error) {
+                String message = error.getMessage() == null ? "Could not read the laptop clipboard." : error.getMessage();
+                runOnUiThread(() -> {
+                    if (clipboardStatusText != null) clipboardStatusText.setText(message);
+                });
+            }
+        });
     }
 
     private void buildCloneTab(LinearLayout parent) {
@@ -1043,6 +1706,8 @@ public final class MainActivity extends Activity {
                 String value = s.toString();
                 getPreferences(MODE_PRIVATE).edit().putString("laptop_helper_link", value).apply();
                 MediaHttpServer.setLaptopHelperLink(value);
+                remoteHelper = null;
+                if (pairedStatusText != null) refreshPairedCard();
                 EditText other = input == screenHelperLink ? libraryHelperLink : screenHelperLink;
                 if (other != null && !other.getText().toString().equals(value)) {
                     syncingHelperLinks = true;
@@ -1436,7 +2101,7 @@ public final class MainActivity extends Activity {
 
     private void renderChat(org.json.JSONArray messages) {
         if (chatList == null) return;
-        boolean chatVisible = tabViews != null && tabViews.length > 3 && tabViews[3].getVisibility() == View.VISIBLE;
+        boolean chatVisible = tabViews != null && tabViews.length > 4 && tabViews[4].getVisibility() == View.VISIBLE;
         boolean wasNearBottom = chatVisible && chatMessageScroll != null
                 && chatList.getBottom() - chatMessageScroll.getScrollY() - chatMessageScroll.getHeight() < dp(48);
         int previousScroll = chatMessageScroll == null ? 0 : chatMessageScroll.getScrollY();
@@ -2106,7 +2771,7 @@ public final class MainActivity extends Activity {
                 ChatStore.appendFile(this, safeName, target.getName(), copied, "phone");
                 runOnUiThread(() -> {
                     Toast.makeText(this, "File is ready in the shared inbox.", Toast.LENGTH_LONG).show();
-                    showTab(3);
+                    showTab(4);
                 });
             } catch (Exception error) {
                 if (target != null) { /*noinspection ResultOfMethodCallIgnored*/ target.delete(); }

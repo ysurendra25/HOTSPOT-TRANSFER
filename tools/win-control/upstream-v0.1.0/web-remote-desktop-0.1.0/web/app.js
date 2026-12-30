@@ -855,10 +855,12 @@ loupeBtn.classList.toggle('on', loupeOn);
 const trays = {
   keys: document.getElementById('keysTray'),
   view: document.getElementById('viewTray'),
+  clip: document.getElementById('clipTray'),
 };
 const trayBtns = {
   keys: document.getElementById('trayKeys'),
   view: document.getElementById('trayView'),
+  clip: document.getElementById('trayClip'),
 };
 let openTray = null;
 
@@ -873,6 +875,50 @@ function setTray(name) {
 }
 trayBtns.keys.addEventListener('click', () => setTray('keys'));
 trayBtns.view.addEventListener('click', () => setTray('view'));
+trayBtns.clip.addEventListener('click', () => { setTray('clip'); if (openTray === 'clip') refreshHelperClipboard(); });
+
+// ---- shared clipboard ----
+// Copy on the phone / in a Windows app, paste here; type here and send, and
+// the text is on the phone's clipboard (and this PC's, via the helper hub).
+const clipText = document.getElementById('clipText');
+let clipVersion = -1;
+async function refreshHelperClipboard() {
+  try {
+    const r = await fetch(authed('/clipboard'));
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d.version !== clipVersion) {
+      clipVersion = d.version;
+      if (document.activeElement !== clipText) clipText.value = d.text || '';
+    }
+  } catch { /* helper offline; the tray just stays stale */ }
+}
+document.getElementById('clipSend').addEventListener('click', async () => {
+  const text = clipText.value;
+  if (!text.trim()) { toast('Clipboard is empty'); return; }
+  try {
+    const r = await fetch(authed('/clipboard'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, source: 'laptop' }),
+    });
+    if (!r.ok) throw new Error('send failed');
+    const d = await r.json();
+    clipVersion = d.version;
+    toast('Sent to the phone clipboard');
+  } catch { toast('Could not send the clipboard'); }
+});
+document.getElementById('clipCopy').addEventListener('click', async () => {
+  await refreshHelperClipboard();
+  clipText.focus();
+  clipText.select();
+  let copied = false;
+  try { copied = document.execCommand('copy'); } catch { }
+  if (!copied && navigator.clipboard) {
+    try { await navigator.clipboard.writeText(clipText.value); copied = true; } catch { }
+  }
+  toast(copied ? 'Shared text copied — paste it here' : 'Text selected — copy it with your keyboard');
+});
+setInterval(() => { if (openTray === 'clip') refreshHelperClipboard(); }, 4000);
 
 // Tapping the picture puts the trays away — they're transient, not fixtures.
 stage.addEventListener('touchstart', () => { if (openTray) setTray(openTray); }, { passive: true });

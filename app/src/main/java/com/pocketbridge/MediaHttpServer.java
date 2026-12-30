@@ -60,6 +60,22 @@ final class MediaHttpServer {
         return declaredLength > 0 && declaredLength <= MAX_UPLOAD_BYTES;
     }
 
+    /** Answers 403 when a desk feature (files/screen/clipboard/…) is switched off. */
+    private boolean featureOn(OutputStream output, String feature) throws IOException {
+        if (DeskStore.featureEnabled(context, feature)) return true;
+        String label;
+        switch (feature) {
+            case DeskStore.FEATURE_FILES: label = "Files are"; break;
+            case DeskStore.FEATURE_NOTIFICATIONS: label = "Notifications are"; break;
+            case DeskStore.FEATURE_CLIPBOARD: label = "Clipboard sync is"; break;
+            case DeskStore.FEATURE_SCREEN: label = "Screen sharing is"; break;
+            default: label = "Remote is"; break;
+        }
+        respond(output, 403, "application/json; charset=utf-8",
+                new JSONObject().put("error", label + " switched off on the phone (Overview).").toString(), null);
+        return false;
+    }
+
     static boolean hasEnoughStorage(long availableBytes, long requiredBytes) {
         return requiredBytes > 0 && availableBytes >= requiredBytes;
     }
@@ -325,6 +341,7 @@ final class MediaHttpServer {
             }
 
             if (path.equals("/api/upload") && method.equals("POST")) {
+                if (!featureOn(output, DeskStore.FEATURE_FILES)) return;
                 if (!uploadAllowed(declaredLength)) {
                     respond(output, 413, "application/json; charset=utf-8", "{\"error\":\"Upload must include a valid, non-empty file size.\"}", null);
                     return;
@@ -372,6 +389,7 @@ final class MediaHttpServer {
                 return;
             }
             if (path.equals("/api/inbox") && method.equals("GET")) {
+                if (!featureOn(output, DeskStore.FEATURE_FILES)) return;
                 File inbox = new File(context.getFilesDir(), "received");
                 org.json.JSONArray received = new org.json.JSONArray();
                 File[] entries = inbox.listFiles(File::isFile);
@@ -399,7 +417,77 @@ final class MediaHttpServer {
                 respond(output, 201, "application/json; charset=utf-8", "{\"ok\":true}", null);
                 return;
             }
+            // The desk: shared clipboard + mirrored notifications + feature switches.
+            // A switched-off feature is refused here, not just hidden in the UI.
+            if (path.equals("/api/desk/status") && method.equals("GET")) {
+                DeskStore.Clipboard clip = DeskStore.clipboard(context);
+                JSONObject status = new JSONObject()
+                        .put("ok", true)
+                        .put("name", MdnsResponder.HOSTNAME)
+                        .put("port", PORT)
+                        .put("features", DeskStore.featuresJson(context))
+                        .put("clipboardVersion", clip.version)
+                        .put("clipboardSource", clip.source)
+                        .put("notifications", DeskStore.notifications(context).length())
+                        .put("helperLinked", !laptopHelperLink.isEmpty());
+                respond(output, 200, "application/json; charset=utf-8", status.toString(), null);
+                return;
+            }
+            if (path.equals("/api/desk/features") && method.equals("POST")) {
+                JSONObject request = new JSONObject(new String(body, StandardCharsets.UTF_8));
+                String[] keys = {DeskStore.FEATURE_FILES, DeskStore.FEATURE_SCREEN,
+                        DeskStore.FEATURE_CLIPBOARD, DeskStore.FEATURE_NOTIFICATIONS, DeskStore.FEATURE_REMOTE};
+                for (String key : keys) {
+                    if (request.has(key)) DeskStore.setFeatureEnabled(context, key, request.optBoolean(key, true));
+                }
+                respond(output, 200, "application/json; charset=utf-8",
+                        new JSONObject().put("ok", true).put("features", DeskStore.featuresJson(context)).toString(), null);
+                return;
+            }
+            if (path.equals("/api/clipboard") && method.equals("GET")) {
+                if (!featureOn(output, DeskStore.FEATURE_CLIPBOARD)) return;
+                respond(output, 200, "application/json; charset=utf-8",
+                        DeskStore.clipboard(context).toJson().toString(), "Cache-Control: no-store\r\n");
+                return;
+            }
+            if (path.equals("/api/clipboard") && method.equals("POST")) {
+                if (!featureOn(output, DeskStore.FEATURE_CLIPBOARD)) return;
+                JSONObject request = new JSONObject(new String(body, StandardCharsets.UTF_8));
+                String text = DeskStore.sanitiseClipboard(request.optString("text", ""));
+                if (text == null) {
+                    respond(output, 400, "application/json; charset=utf-8",
+                            "{\"error\":\"Clipboard text is empty.\"}", null);
+                    return;
+                }
+                DeskStore.Clipboard clip = DeskStore.setClipboard(context, text,
+                        request.optString("source", "laptop"));
+                respond(output, 200, "application/json; charset=utf-8",
+                        new JSONObject().put("ok", true).put("clipboard", clip.toJson()).toString(), null);
+                return;
+            }
+            if (path.equals("/api/notifications") && method.equals("GET")) {
+                if (!featureOn(output, DeskStore.FEATURE_NOTIFICATIONS)) return;
+                respond(output, 200, "application/json; charset=utf-8",
+                        new JSONObject().put("notifications", DeskStore.notifications(context)).toString(),
+                        "Cache-Control: no-store\r\n");
+                return;
+            }
+            if (path.equals("/api/notifications") && method.equals("POST")) {
+                if (!featureOn(output, DeskStore.FEATURE_NOTIFICATIONS)) return;
+                JSONObject request = new JSONObject(new String(body, StandardCharsets.UTF_8));
+                boolean added = DeskStore.addNotification(context,
+                        request.optString("title", ""), request.optString("text", ""),
+                        request.optString("package", ""));
+                if (!added) {
+                    respond(output, 400, "application/json; charset=utf-8",
+                            "{\"error\":\"Notification needs a title or text.\"}", null);
+                    return;
+                }
+                respond(output, 201, "application/json; charset=utf-8", "{\"ok\":true}", null);
+                return;
+            }
             if (path.startsWith("/api/inbox/") && method.equals("GET")) {
+                if (!featureOn(output, DeskStore.FEATURE_FILES)) return;
                 String id = Uri.decode(path.substring("/api/inbox/".length()));
                 if (id.contains("/") || id.contains("\\") || id.contains("..")) {
                     respond(output, 400, "text/plain", "Invalid file name", null); return;
@@ -414,6 +502,7 @@ final class MediaHttpServer {
             }
 
             if (path.startsWith("/api/video/compatible/") && (method.equals("GET") || method.equals("HEAD"))) {
+                if (!featureOn(output, DeskStore.FEATURE_FILES)) return;
                 String key = Uri.decode(path.substring("/api/video/compatible/".length()));
                 MediaRepository.Item item = media.find(key);
                 if (item == null || !"video".equals(item.kind)) {
@@ -439,6 +528,7 @@ final class MediaHttpServer {
                 return;
             }
             if (path.equals("/api/files") && method.equals("GET")) {
+                if (!featureOn(output, DeskStore.FEATURE_FILES)) return;
                 String kind = target.getQueryParameter("kind");
                 if (kind == null) kind = "all";
                 int offset = queryInt(target, "offset", 0, 0, 20_000);
@@ -453,6 +543,7 @@ final class MediaHttpServer {
                 return;
             }
             if (path.startsWith("/api/thumb/") && method.equals("GET")) {
+                if (!featureOn(output, DeskStore.FEATURE_FILES)) return;
                 String key = Uri.decode(path.substring("/api/thumb/".length()));
                 MediaRepository.Item item = media.find(key);
                 if (item == null) { respond(output, 404, "text/plain", "Media not found or permission is missing", null); return; }
@@ -465,6 +556,7 @@ final class MediaHttpServer {
                 return;
             }
             if (path.startsWith("/api/preview/") && method.equals("GET")) {
+                if (!featureOn(output, DeskStore.FEATURE_FILES)) return;
                 String key = Uri.decode(path.substring("/api/preview/".length()));
                 MediaRepository.Item item = media.find(key);
                 if (item == null) { respond(output, 404, "text/plain", "Media not found or permission is missing", null); return; }
@@ -477,10 +569,12 @@ final class MediaHttpServer {
                 return;
             }
             if (path.equals("/api/zip") && method.equals("GET")) {
+                if (!featureOn(output, DeskStore.FEATURE_FILES)) return;
                 streamZip(output, target);
                 return;
             }
             if (path.startsWith("/api/media/") && (method.equals("GET") || method.equals("HEAD"))) {
+                if (!featureOn(output, DeskStore.FEATURE_FILES)) return;
                 String key = Uri.decode(path.substring("/api/media/".length()));
                 MediaRepository.Item item = media.find(key);
                 if (item == null) { respond(output, 404, "text/plain", "Media not found or permission is missing", null); return; }
@@ -501,6 +595,7 @@ final class MediaHttpServer {
                 return;
             }
             if (path.equals("/api/screen/mjpeg") && method.equals("GET")) {
+                if (!featureOn(output, DeskStore.FEATURE_SCREEN)) return;
                 if (!ScreenCaptureService.isRunning()) {
                     String setupError = ScreenCaptureService.getSetupError();
                     JSONObject refusal = new JSONObject().put("error", setupError == null || setupError.isEmpty()
@@ -530,6 +625,7 @@ final class MediaHttpServer {
                 return;
             }
             if (path.equals("/api/screen/offer") && method.equals("POST")) {
+                if (!featureOn(output, DeskStore.FEATURE_SCREEN)) return;
                 JSONObject request = new JSONObject(new String(body, StandardCharsets.UTF_8));
                 String sdp = request.optString("sdp", "");
                 String answer = ScreenCaptureService.answerOffer(sdp);

@@ -246,6 +246,7 @@
   <button class="tab" type="button" data-tab="screen"><span class="tabicon">▣</span>Screen</button>
   <button class="tab" type="button" data-tab="files"><span class="tabicon">▤</span>Files</button>
   <button class="tab" type="button" data-tab="music"><span class="tabicon">♫</span>Music</button>
+  <button class="tab" type="button" data-tab="desk"><span class="tabicon">⧉</span>Desk</button>
   <button class="tab" type="button" data-tab="chat"><span class="tabicon">✉</span>Chat</button>
 </nav>
 
@@ -307,6 +308,23 @@
         <input id="chatFile" type="file" multiple hidden>
         <span id="chatFileStatus" role="status" aria-live="polite"></span>
         <button class="btn btn-dark" id="sendMessage" type="button">Send message</button>
+      </div>
+    </section>
+
+    <section class="library-head" id="deskSection"><div><span class="section-title">Desk</span><span class="count" id="deskStatus">Clipboard &amp; notifications with this phone</span></div><button class="btn btn-soft" id="deskRefresh" type="button">Refresh desk</button></section>
+    <section class="card" id="deskCard" style="padding:14px;gap:10px">
+      <div>
+        <strong>Shared clipboard</strong>
+        <textarea id="deskClipboard" rows="3" placeholder="Text copied on the phone or on this laptop appears here" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--line);border-radius:10px;font:inherit;margin-top:8px"></textarea>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <button class="btn" id="deskClipboardCopy" type="button">Copy on this laptop</button>
+          <button class="btn btn-soft" id="deskClipboardSend" type="button">Send to phone</button>
+        </div>
+        <span id="deskClipboardStatus" role="status" aria-live="polite"></span>
+      </div>
+      <div>
+        <strong>Phone notifications</strong>
+        <div id="deskNotifications" aria-live="polite" style="white-space:pre-line;margin-top:8px">Loading notifications…</div>
       </div>
     </section>
 
@@ -1624,12 +1642,86 @@
   document.getElementById('musicSearch').addEventListener('input',renderMusic);
   setInterval(refreshMessages, 2500);
 
+  /* ---------- desk: shared clipboard + phone notifications ---------- */
+  let deskClipboardVersion = -1;
+  async function refreshDesk() {
+    const box = document.getElementById('deskClipboard');
+    const clipStatus = document.getElementById('deskClipboardStatus');
+    const deskStatus = document.getElementById('deskStatus');
+    const list = document.getElementById('deskNotifications');
+    try {
+      const clipResponse = await fetch(endpoint('/api/clipboard'), {cache:'no-store'});
+      if (clipResponse.status === 403) {
+        box.disabled = true;
+        clipStatus.textContent = 'Clipboard sync is switched off on the phone (Overview).';
+      } else if (clipResponse.ok) {
+        box.disabled = false;
+        const clip = await clipResponse.json();
+        if (clip.version !== deskClipboardVersion && document.activeElement !== box) {
+          deskClipboardVersion = clip.version;
+          box.value = clip.text || '';
+        }
+        deskStatus.textContent = clip.version ? ('Clipboard from ' + (clip.source || 'phone')) : 'Clipboard & notifications with this phone';
+      }
+      const notifResponse = await fetch(endpoint('/api/notifications'), {cache:'no-store'});
+      if (notifResponse.status === 403) {
+        list.textContent = 'Notifications are switched off on the phone (Overview).';
+      } else if (notifResponse.ok) {
+        const data = await notifResponse.json();
+        const items = data.notifications || [];
+        list.textContent = items.length
+          ? items.map(item => (item.title || '(no title)') + (item.text ? ' — ' + item.text : '')).join('\n')
+          : 'No phone notifications mirrored yet. Allow notification access in PocketBridge on the phone.';
+      }
+    } catch (e) {
+      clipStatus.textContent = 'Could not reach the phone desk. Keep the share running and on the same network.';
+    }
+  }
+  document.getElementById('deskRefresh').addEventListener('click', refreshDesk);
+  document.getElementById('deskClipboardCopy').addEventListener('click', async () => {
+    await refreshDesk();
+    const box = document.getElementById('deskClipboard');
+    const status = document.getElementById('deskClipboardStatus');
+    box.focus();
+    box.select();
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch (e) {}
+    if (!copied && navigator.clipboard) {
+      try { await navigator.clipboard.writeText(box.value); copied = true; } catch (e) {}
+    }
+    status.textContent = copied ? 'Copied on this laptop — paste anywhere.' : 'Text selected — copy it with your keyboard.';
+  });
+  document.getElementById('deskClipboardSend').addEventListener('click', async () => {
+    const box = document.getElementById('deskClipboard');
+    const status = document.getElementById('deskClipboardStatus');
+    const text = box.value.trim();
+    if (!text) { status.textContent = 'Write or paste text first, then send it to the phone.'; return; }
+    try {
+      const response = await fetch(endpoint('/api/clipboard'), {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({text, source:'laptop'})});
+      if (!response.ok) {
+        const failure = await response.json().catch(() => ({}));
+        status.textContent = failure.error || 'The phone refused that clipboard text.';
+        return;
+      }
+      const data = await response.json();
+      if (data.clipboard) deskClipboardVersion = data.clipboard.version;
+      status.textContent = 'Sent — paste it on the phone.';
+    } catch (e) {
+      status.textContent = 'Could not reach the phone. Keep the share running.';
+    }
+  });
+  setInterval(() => {
+    const deskTab = document.querySelector('[data-tab="desk"]');
+    if (deskTab && deskTab.classList.contains('active')) refreshDesk();
+  }, 4000);
+
   /* ---------- sections behind the tab bar ---------- */
   const TAB_GROUPS = {
     connect: ['heroSection', 'transferSection'],
     screen: ['screenSection', 'screenView'],
     files: ['inboxSection', 'inboxGrid', 'librarySection', 'kindTabs', 'grid', 'transferSection'],
     chat: ['chatSection', 'chatCard'],
+    desk: ['deskSection', 'deskCard'],
     music: ['musicSection']
   };
   function showTab(name) {
@@ -1641,6 +1733,7 @@
     });
     try { localStorage.setItem('pb_tab', name); } catch (e) {}
     if (name === 'music' && musicFiles.length === 0) loadMusic();
+    if (name === 'desk') refreshDesk();
     if (name === 'chat') {
       refreshMessages();
       if (chatNeedsBottomScroll) requestAnimationFrame(() => {

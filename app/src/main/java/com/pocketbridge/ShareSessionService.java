@@ -56,6 +56,8 @@ public final class ShareSessionService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WifiManager.LocalOnlyHotspotReservation reservation;
     private MediaHttpServer server;
+    private MdnsResponder mdns;
+    private WifiManager.MulticastLock multicastLock;
     private String currentSsid;
     private String currentPassword;
     private String currentUrl;
@@ -201,6 +203,7 @@ public final class ShareSessionService extends Service {
             String token = UUID.randomUUID().toString().replace("-", "");
             server = new MediaHttpServer(this, code, token);
             server.start();
+            startMdns();
             currentCode = code;
             return true;
         } catch (Exception error) {
@@ -437,6 +440,7 @@ public final class ShareSessionService extends Service {
     private String diagnostics(List<Addr> addresses, String primary) {
         StringBuilder builder = new StringBuilder();
         builder.append("server: ").append(server != null ? "listening on 0.0.0.0:" + MediaHttpServer.PORT : "not running");
+        builder.append("\nname: http://").append(MdnsResponder.HOSTNAME).append(":").append(MediaHttpServer.PORT);
         builder.append(" · chosen: ").append(primary == null ? "none" : primary);
         if (addresses.isEmpty()) {
             builder.append(" · no IPv4 address found");
@@ -512,7 +516,43 @@ public final class ShareSessionService extends Service {
         stopSelf();
     }
 
+    /** Answers pocketbridge.local for this phone while the server runs (TwinDesk Web pattern). */
+    private void startMdns() {
+        try {
+            WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            if (wifi != null && multicastLock == null) {
+                multicastLock = wifi.createMulticastLock("pocketbridge-mdns");
+                multicastLock.setReferenceCounted(false);
+                multicastLock.acquire();
+            }
+        } catch (Exception ignored) {
+            // Discovery by name is a convenience; the numeric link still works.
+        }
+        if (mdns == null) {
+            mdns = new MdnsResponder(() -> {
+                if (currentUrl != null) {
+                    String host = android.net.Uri.parse(currentUrl).getHost();
+                    if (host != null) return host;
+                }
+                Addr any = pickAny(allAddresses());
+                return any == null ? null : any.ip;
+            });
+        }
+        mdns.start();
+    }
+
+    private void stopMdns() {
+        if (mdns != null) {
+            mdns.stop();
+            mdns = null;
+        }
+        try {
+            if (multicastLock != null && multicastLock.isHeld()) multicastLock.release();
+        } catch (Exception ignored) { }
+    }
+
     private void closeServer() {
+        stopMdns();
         if (server != null) {
             server.stop();
             server = null;
