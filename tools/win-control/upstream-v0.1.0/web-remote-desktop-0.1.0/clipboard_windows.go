@@ -52,6 +52,7 @@ func setNativeClipboardText(text string) {
 	_ = writeNativeClipboardText(text)
 }
 
+//go:nocheckptr // the HGLOBAL pointer comes from GlobalLock as a uintptr; vet's unsafeptr cannot see that
 func readNativeClipboardText() (string, bool) {
 	available, _, _ := procIsClipboardFormatAvail.Call(uintptr(cfUnicodeText))
 	if available == 0 {
@@ -87,6 +88,7 @@ func readNativeClipboardText() (string, bool) {
 	return string(utf16.Decode(units)), true
 }
 
+//go:nocheckptr // the HGLOBAL pointer comes from GlobalLock as a uintptr; vet's unsafeptr cannot see that
 func writeNativeClipboardText(text string) bool {
 	opened, _, _ := procOpenClipboard.Call(0)
 	if opened == 0 {
