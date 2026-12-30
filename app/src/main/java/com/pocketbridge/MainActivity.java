@@ -1510,8 +1510,9 @@ public final class MainActivity extends Activity {
             Intent grant = new Intent();
             grant.setData(uri);
             grant.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            ClipData clip = ClipData.newUri(getContentResolver(), "PocketBridge picture", uri);
-            clip.addItem(new ClipData.Item(null, null, grant));
+            ClipData clip = new ClipData(
+                    new android.content.ClipDescription("PocketBridge picture", new String[]{"image/png"}),
+                    new ClipData.Item(null, null, grant, uri));
             ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             if (clipboard != null) clipboard.setPrimaryClip(clip);
         } catch (Exception ignored) {
