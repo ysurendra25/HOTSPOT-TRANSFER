@@ -1,0 +1,139 @@
+<!doctype html>
+<!-- TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>Remote</title>
+  <link rel="stylesheet" href="remote.css">
+</head>
+<body>
+  <header id="top">
+    <span id="name" data-i18n>Remote</span>
+    <button id="b-bar" class="game-only" aria-label="Hide">⌃</button>
+    <button id="b-unlock" aria-label="Unlock" data-i18n hidden>Unlock</button>
+    <button id="b-rotate" class="pad-only" aria-label="Rotate" data-i18n>Rotate</button>
+    <button id="b-kbd" class="kbd-only" aria-label="Keyboard" data-i18n>Keyboard</button>
+    <button id="b-look" class="game-only" aria-label="Controller">PS</button>
+    <button id="b-gyro" class="game-only" aria-label="Gyro" data-i18n hidden>Gyro</button>
+    <button id="b-map" class="game-only" aria-label="Keys" data-i18n>Keys</button>
+    <button id="b-edit" class="game-only" aria-label="Edit layout" data-i18n>Edit</button>
+    <button id="v-clear" class="voice-only" aria-label="Clear" data-i18n>Clear</button>
+    <button id="b-close" aria-label="Close">✕</button>
+  </header>
+  <div id="note" hidden><span id="note-text"></span><button id="note-on" hidden data-i18n>Turn on Remote</button></div>
+
+  <!-- Touchpad and keyboard -->
+  <section id="pad-view" class="pad-only">
+    <div id="keys" dir="ltr"></div>
+    <div id="pad"><span><span data-i18n>Slide to move · tap to click · hold to right click</span><br><span data-i18n>two fingers to scroll · two-finger tap to right click</span></span></div>
+    <div id="clicks" dir="ltr">
+      <button id="b-left" data-i18n>Left click</button>
+      <button id="b-right" data-i18n>Right click</button>
+    </div>
+  </section>
+
+  <!-- Voice typing: the phone's own keyboard dictation (Gboard's microphone, iOS Dictation) types
+       into this box, and what it types goes to the computer as it appears (remote.js, voiceSync). -->
+  <section id="voice-view" class="voice-only">
+    <div id="voice-card">
+      <textarea id="voice" autocapitalize="sentences" autocomplete="off" autocorrect="on" spellcheck="true" enterkeyhint="enter"
+        placeholder="Tap here, then the microphone on your keyboard, and speak"></textarea>
+      <div id="voice-status"><span id="voice-dot"></span><span id="voice-hint"></span></div>
+    </div>
+    <div id="voice-keys">
+      <button id="v-word" aria-label="Delete word">⌫ <span data-i18n>Word</span></button>
+      <button id="v-space" aria-label="Space" data-i18n>Space</button>
+      <button id="v-tab" aria-label="Tab">Tab</button>
+      <button id="v-enter" class="primary" aria-label="Enter"><span data-i18n>Enter</span> ⏎</button>
+    </div>
+    <p id="voice-help" data-i18n>Uses your keyboard's own voice typing: Gboard's microphone, or Dictation on iPhone. Each word appears on the computer as it shows here; fixes are typed there too. Clear starts a new box without deleting anything on the computer.</p>
+  </section>
+
+  <!-- Gamepad: each button presses the key set for it (Keys), or is a real controller's -->
+  <section id="game" class="game-only" dir="ltr">
+    <button class="g shoulder trigger" id="g-lt" data-id="lt">LT</button>
+    <button class="g shoulder bumper" id="g-lb" data-id="lb">LB</button>
+    <button class="g shoulder bumper" id="g-rb" data-id="rb">RB</button>
+    <button class="g shoulder trigger" id="g-rt" data-id="rt">RT</button>
+    <button class="g small" id="g-back" data-id="back" data-i18n="gamepad|Back">Back</button>
+    <button class="g small" id="g-start" data-id="start" data-i18n="gamepad|Start">Start</button>
+    <div class="stick" id="ls"><div class="knob"></div></div>
+    <div class="stick" id="rs"><div class="knob"></div></div>
+    <div id="dpad">
+      <button class="g" data-id="up" aria-label="Up">▲</button>
+      <button class="g" data-id="left" aria-label="Left">◀</button>
+      <button class="g" data-id="right" aria-label="Right">▶</button>
+      <button class="g" data-id="down" aria-label="Down">▼</button>
+    </div>
+    <div id="abxy">
+      <button class="g face y" data-id="y">Y</button>
+      <button class="g face x" data-id="x">X</button>
+      <button class="g face b" data-id="b">B</button>
+      <button class="g face a" data-id="a">A</button>
+    </div>
+    <!-- A DualShock's own (the PS button at the top): its touchpad and PS button -->
+    <div id="touchpad" class="ps-only" aria-label="Touchpad"></div>
+    <button class="g small ps-only" id="g-ps" data-id="ps">PS</button>
+    <button class="g small" id="g-l3" data-id="l3">L3</button>
+    <button class="g small" id="g-r3" data-id="r3">R3</button>
+    <div id="pad-note" hidden></div>
+  </section>
+
+  <!-- Editing the gamepad (Edit): drag a control to move it; tap one to size it, hide it, rename it or
+       set its key; add buttons of your own. Saved as you go (Remote.kt's layout). -->
+  <div id="edit-top" class="game-only" hidden>
+    <button id="edit-fold" aria-label="Hide">⌃</button>
+    <span data-i18n>Drag to move · tap to change</span>
+    <label id="edit-over"><span data-i18n>Opacity</span> <input id="edit-opacity" type="range" min="10" max="100" step="5"></label>
+    <button id="edit-add">+ <span data-i18n>Button</span></button>
+    <button id="edit-reset" data-i18n>Reset</button>
+    <button id="edit-done" data-i18n>Done</button>
+  </div>
+  <div id="edit-bar" class="game-only" hidden>
+    <b id="edit-name"></b>
+    <label class="edit-size"><span data-i18n>Size</span> <input id="edit-size" type="range" min="0.5" max="2" step="0.05"></label>
+    <label id="edit-key-row"><span data-i18n>Key</span> <select id="edit-key"></select></label>
+    <label id="edit-label-row"><span data-i18n>Label</span> <input id="edit-label" maxlength="12" autocomplete="off"></label>
+    <button id="edit-hide" data-i18n>Hide</button>
+    <button id="edit-del" data-i18n>Delete</button>
+  </div>
+
+  <!-- The gamepad's keys: what each control presses (Remote.kt keeps them) -->
+  <div id="map" class="game-only" hidden>
+    <header><b data-i18n>Gamepad keys</b><button id="map-reset" data-i18n>Reset</button><button id="map-done" data-i18n>Done</button></header>
+    <p class="hint" id="map-hint"></p>
+    <div id="map-list"></div>
+  </div>
+
+  <!-- Air mouse: hold the big area and point the phone; it moves the pointer as the phone turns
+       (the gyroscope: the app's own sensors through TD.motion, or the browser's). -->
+  <section id="air-view" class="air-only">
+    <div id="air"><span><b data-i18n>Hold here and point</b><br><span data-i18n>Turn the phone to move the pointer · tap to click</span></span></div>
+    <div id="air-wheel" aria-label="Scroll"><span data-i18n>Scroll</span></div>
+    <div id="air-clicks">
+      <button id="a-left" data-i18n>Left click</button>
+      <button id="a-right" data-i18n>Right click</button>
+    </div>
+  </section>
+
+  <!-- Presentation remote: the keys every slideshow app takes (Page Down / Page Up, B, Esc), a
+       pointer that moves the computer's pointer as the phone turns, and a timer. -->
+  <section id="present-view" class="present-only">
+    <div id="p-row">
+      <button id="p-start" data-i18n>Start</button>
+      <button id="p-black" data-i18n>Black screen</button>
+      <button id="p-exit" data-i18n>End</button>
+      <button id="p-laser" data-i18n>Laser</button>
+    </div>
+    <button id="p-timer" aria-label="Timer">0:00</button>
+    <button id="p-prev" aria-label="Previous">‹ <span data-i18n>Previous</span></button>
+    <button id="p-next" aria-label="Next"><span data-i18n>Next</span> ›</button>
+    <button id="p-point" data-i18n>Hold to point</button>
+  </section>
+  <div id="motion-ask" hidden><p id="motion-ask-text"></p><button id="motion-ok" data-i18n>Allow motion</button></div>
+
+  <textarea id="kbd" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+  <script src="remote.js"></script>
+</body>
+</html>

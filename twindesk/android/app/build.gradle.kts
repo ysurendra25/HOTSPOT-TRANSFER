@@ -1,0 +1,91 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "com.twindesk.android"
+    compileSdk = 37
+    defaultConfig {
+        applicationId = "com.twindesk.android"
+        minSdk = 29 // Android 10: wireless debugging needs 11, everything else works from 10
+        targetSdk = 36
+        versionCode = 30605
+        versionName = "3.6.5"
+    }
+    // Two builds of the same app (same id and signature, so one installs over the other):
+    //   standard — what people download: no notification access, SMS or Accessibility service, which
+    //              Play Protect blocks on apps installed from a browser, a messaging app or a file manager;
+    //   full     — with them (notifications, Messages, the mouse and keyboard without ADB): the computer
+    //              installs it over the standard one through wireless debugging, which Play Protect doesn't check.
+    //   fdroid   — what F-Droid builds and signs: the full one without Google's code scanner (Scan QR
+    //              code opens the Camera app) or the updater (F-Droid updates it).
+    flavorDimensions += "dist"
+    productFlavors {
+        create("standard") {
+            dimension = "dist"
+            buildConfigField("boolean", "NOTIF_LISTENER", "false")
+            buildConfigField("boolean", "ACCESSIBILITY", "false")
+            buildConfigField("boolean", "UPDATER", "true")
+        }
+        create("full") {
+            dimension = "dist"
+            buildConfigField("boolean", "NOTIF_LISTENER", "true")
+            buildConfigField("boolean", "ACCESSIBILITY", "true")
+            buildConfigField("boolean", "UPDATER", "true")
+        }
+        create("fdroid") {
+            dimension = "dist"
+            buildConfigField("boolean", "NOTIF_LISTENER", "true")
+            buildConfigField("boolean", "ACCESSIBILITY", "true")
+            buildConfigField("boolean", "UPDATER", "false")
+        }
+    }
+    sourceSets {
+        // Google's code scanner (src/gms) in the GitHub builds; without it in F-Droid's (src/fdroid).
+        getByName("standard").kotlin.srcDir("src/gms/java")
+        getByName("full").kotlin.srcDir("src/gms/java")
+        // Shizuku (Permissions › Without a computer, Elevate.kt) in the full build only.
+        getByName("full").kotlin.srcDir("src/shizuku/java")
+        getByName("standard").kotlin.srcDir("src/noshizuku/java")
+        getByName("fdroid").kotlin.srcDir("src/noshizuku/java")
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            // Sideloaded from GitHub releases: signed with this machine's debug key until a release key exists.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+    // The synced folders' tests (SyncJsTest) run OkHttp, whose log calls then do nothing.
+    testOptions { unitTests.isReturnDefaultValues = true }
+    lint {
+        checkReleaseBuilds = false
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // Android's own, for tests on the PC (SyncIndex.kt)
+    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.window:window:1.5.0") // the hinge of a phone that folds (Fold.kt)
+    implementation("com.squareup.okhttp3:okhttp:5.5.0")
+    // Shizuku (General › Permissions › Without a computer), full build only: its small client API; the app itself is the person's own install.
+    "fullImplementation"("dev.rikka.shizuku:api:13.1.5")
+    "fullImplementation"("dev.rikka.shizuku:provider:13.1.5")
+    // Scan QR code (pairing): Google's scanner, no camera permission. Not in the F-Droid build (proprietary).
+    "standardImplementation"("com.google.android.gms:play-services-code-scanner:16.1.0")
+    "fullImplementation"("com.google.android.gms:play-services-code-scanner:16.1.0")
+    testImplementation("junit:junit:4.13.2")
+}
