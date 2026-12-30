@@ -1507,11 +1507,12 @@ public final class MainActivity extends Activity {
                 out.write(png);
             }
             android.net.Uri uri = ClipboardImageProvider.imageUri(this);
-            ClipData clip = ClipData.newUri(getContentResolver(), "PocketBridge picture", uri);
             Intent grant = new Intent();
             grant.setData(uri);
             grant.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            clip.getItemAt(0).setIntent(grant);
+            ClipData.Item item = new ClipData.Item(null, null, uri, grant);
+            ClipData clip = new ClipData(
+                    new android.content.ClipDescription("PocketBridge picture", new String[]{"image/png"}), item);
             ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             if (clipboard != null) clipboard.setPrimaryClip(clip);
         } catch (Exception ignored) {

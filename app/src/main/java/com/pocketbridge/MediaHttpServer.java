@@ -1349,7 +1349,7 @@ final class MediaHttpServer {
         }
         if (path.startsWith("/api/files")) {
             if (!featureOn(output, DeskStore.FEATURE_FILES)) return true;
-            return routePhoneFiles(socket, input, target, path, method, headers, body, declaredLength);
+            return routePhoneFiles(socket, output, input, target, path, method, headers, body, declaredLength);
         }
         if (path.startsWith("/api/desk/action/")) {
             return routeDeskAction(output, path, method, body);
@@ -1555,10 +1555,9 @@ final class MediaHttpServer {
                 .put("entries", PhoneFolder.list(context, sub == null ? "" : sub)).toString());
     }
 
-    private boolean routePhoneFiles(Socket socket, BufferedInputStream input, Uri target, String path,
+    private boolean routePhoneFiles(Socket socket, OutputStream output, BufferedInputStream input, Uri target, String path,
                                     String method, Map<String, String> headers, byte[] body,
                                     long declaredLength) throws Exception {
-        OutputStream output = output;
         if (path.equals("/api/files/status")) {
             if (!method.equals("GET")) { jsonError(output, 405, "GET only."); return true; }
             jsonOut(output, 200, new JSONObject()
