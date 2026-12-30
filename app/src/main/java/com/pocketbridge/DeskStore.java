@@ -196,6 +196,7 @@ final class DeskStore {
         String cleanText = text == null ? "" : text.trim();
         if (cleanTitle.isEmpty() && cleanText.isEmpty()) return false;
         if (!featureEnabled(context, FEATURE_NOTIFICATIONS)) return false;
+        if (isMuted(context, packageName)) return false;
         synchronized (LOCK) {
             JSONObject state = readState(context);
             JSONArray items = state.optJSONArray("notifications");

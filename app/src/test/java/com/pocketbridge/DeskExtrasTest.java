@@ -112,7 +112,7 @@ public class DeskExtrasTest {
 
     @Test public void oneTimeCodesAreSpottedOnlyWithAKeyword() {
         assertEquals("482913", DeskStore.detectOtp("Your verification code is 482913. Do not share it."));
-        assertEquals("7382", DeskStore.detectOtp("482913 is your code"));
+        assertEquals("482913", DeskStore.detectOtp("482913 is your code"));
         assertEquals("9911", DeskStore.detectOtp("OTP: 9911"));
         assertNull(DeskStore.detectOtp("Order 482913 shipped today"));
         assertNull(DeskStore.detectOtp("Dinner at 7, call me"));
