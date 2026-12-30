@@ -57,8 +57,30 @@ final class HelperClient {
         HelperException(String message, int status) { super(message); this.status = status; }
     }
 
+    /** A binary HTTP exchange result (clipboard pictures). */
+    static final class BytesResponse {
+        final int status;
+        final byte[] body;
+        BytesResponse(int status, byte[] body) { this.status = status; this.body = body; }
+        boolean ok() { return status >= 200 && status < 300; }
+    }
+
     /** One HTTP exchange, retried on network errors and on 502/503/504. */
     static Response request(String method, String url, byte[] body, int connectTimeoutMs, int readTimeoutMs, int attempts)
+            throws IOException {
+        BytesResponse exchanged = exchange(method, url, body, "application/json; charset=utf-8",
+                connectTimeoutMs, readTimeoutMs, attempts, 32 * 1024 * 1024);
+        return new Response(exchanged.status, new String(exchanged.body, StandardCharsets.UTF_8));
+    }
+
+    /** Binary variant of {@link #request} for clipboard pictures (bodies are PNG bytes). */
+    static BytesResponse requestBytes(String method, String url, byte[] body, String contentType,
+                                      int connectTimeoutMs, int readTimeoutMs, int attempts) throws IOException {
+        return exchange(method, url, body, contentType, connectTimeoutMs, readTimeoutMs, attempts, 12 * 1024 * 1024);
+    }
+
+    private static BytesResponse exchange(String method, String url, byte[] body, String contentType,
+                                          int connectTimeoutMs, int readTimeoutMs, int attempts, int maxBytes)
             throws IOException {
         IOException last = null;
         for (int attempt = 1; attempt <= Math.max(1, attempts); attempt++) {
@@ -75,18 +97,18 @@ final class HelperClient {
                 connection.setRequestProperty("Connection", "close");
                 if (body != null) {
                     connection.setDoOutput(true);
-                    connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                    connection.setRequestProperty("Content-Type", contentType);
                     connection.setFixedLengthStreamingMode(body.length);
                     try (OutputStream output = connection.getOutputStream()) { output.write(body); }
                 }
                 int status = connection.getResponseCode();
                 InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
-                String text = stream == null ? "" : readText(stream, 32 * 1024 * 1024);
+                byte[] data = stream == null ? new byte[0] : readBytes(stream, maxBytes);
                 if ((status == 502 || status == 503 || status == 504) && attempt < attempts) {
                     sleepQuietly(400L * attempt);
                     continue;
                 }
-                return new Response(status, text);
+                return new BytesResponse(status, data);
             } catch (IOException error) {
                 last = error;
                 if (attempt < attempts) sleepQuietly(500L * attempt);
@@ -95,6 +117,18 @@ final class HelperClient {
             }
         }
         throw last == null ? new IOException("no response") : last;
+    }
+
+    static byte[] readBytes(InputStream input, int limit) throws IOException {
+        try (InputStream in = input; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[16 * 1024];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                if (out.size() + read > limit) throw new IOException("The laptop sent more data than expected.");
+                out.write(buffer, 0, read);
+            }
+            return out.toByteArray();
+        }
     }
 
     static String readText(InputStream input, int limit) throws IOException {
@@ -322,6 +356,84 @@ final class HelperClient {
         }
         byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
         Response response = request("POST", link.url("/clipboard"), body, 2500, 6000, 2);
+        if (!response.ok()) throw new HelperException(errorMessage(response.status, response.body), response.status);
+    }
+
+    /** A clipboard picture from the helper: PNG bytes plus the hub metadata. */
+    static final class HelperImage {
+        final byte[] png;
+        final String source;
+        final long version;
+        final int width;
+        final int height;
+        HelperImage(byte[] png, String source, long version, int width, int height) {
+            this.png = png == null ? new byte[0] : png;
+            this.source = source == null ? "" : source;
+            this.version = version;
+            this.width = width;
+            this.height = height;
+        }
+    }
+
+    /** The helper's shared clipboard picture, or null when there is none. */
+    static HelperImage getClipboardImage(HelperLink link) throws IOException, HelperException {
+        BytesResponse meta = requestBytes("GET", link.url("/clipboard-image"), null, null, 2500, 6000, 2);
+        if (meta.status == 404) return null;
+        if (!meta.ok()) {
+            throw new HelperException(errorMessage(meta.status, new String(meta.body, StandardCharsets.UTF_8)), meta.status);
+        }
+        String source = "";
+        long version = 0;
+        int width = 0;
+        int height = 0;
+        try {
+            JSONObject data = new JSONObject(new String(meta.body, StandardCharsets.UTF_8));
+            source = data.optString("source", "");
+            version = data.optLong("version", 0);
+            width = data.optInt("width", 0);
+            height = data.optInt("height", 0);
+        } catch (Exception ignored) { }
+        BytesResponse data = requestBytes("GET", link.url("/clipboard-image/data"), null, null, 2500, 15000, 2);
+        if (!data.ok()) {
+            throw new HelperException(errorMessage(data.status, new String(data.body, StandardCharsets.UTF_8)), data.status);
+        }
+        if (data.body.length == 0) return null;
+        return new HelperImage(data.body, source, version, width, height);
+    }
+
+    /** Sends a PNG picture to the helper's clipboard hub. */
+    static void postClipboardImage(HelperLink link, byte[] png, String source) throws IOException, HelperException {
+        String url = link.url("/clipboard-image", "source", source == null ? "phone" : source);
+        BytesResponse response = requestBytes("POST", url, png, "image/png", 2500, 15000, 2);
+        if (!response.ok()) {
+            throw new HelperException(errorMessage(response.status, new String(response.body, StandardCharsets.UTF_8)), response.status);
+        }
+    }
+
+    /** Drains notifications queued on the helper for this phone (PC → phone). */
+    static JSONArray fetchPendingNotifications(HelperLink link) throws IOException, HelperException {
+        Response response = request("GET", link.url("/notifications/pending"), null, 2500, 6000, 1);
+        if (!response.ok()) throw new HelperException(errorMessage(response.status, response.body), response.status);
+        try {
+            JSONArray items = new JSONObject(response.body).optJSONArray("notifications");
+            return items == null ? new JSONArray() : items;
+        } catch (Exception invalid) {
+            return new JSONArray();
+        }
+    }
+
+    /** Queues a notification on the helper (shown to the phone by its next poll). */
+    static void postNotify(HelperLink link, String title, String text) throws IOException, HelperException {
+        JSONObject payload;
+        try {
+            payload = new JSONObject()
+                    .put("title", title == null ? "" : title)
+                    .put("text", text == null ? "" : text);
+        } catch (Exception invalid) {
+            throw new HelperException("Could not build the notification.", 0);
+        }
+        byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+        Response response = request("POST", link.url("/notify"), body, 2500, 6000, 2);
         if (!response.ok()) throw new HelperException(errorMessage(response.status, response.body), response.status);
     }
 

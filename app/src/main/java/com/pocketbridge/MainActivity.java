@@ -10,6 +10,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Build;
@@ -44,6 +46,8 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_QR_RECEIVE_SAVE = 45;
     private static final int REQUEST_QR_CAMERA_PERMISSION = 46;
     private static final int REQUEST_SAVE_CHAT_ATTACHMENT = 47;
+    private static final int REQUEST_SHARED_FOLDER = 77;
+    private static final int REQUEST_DESK_PERMISSIONS = 78;
     private static final int COLOR_INK = Color.rgb(232, 241, 244);
     private static final int COLOR_MUTED = Color.rgb(157, 178, 187);
     private static final int COLOR_GREEN = Color.rgb(40, 177, 140);
@@ -53,6 +57,7 @@ public final class MainActivity extends Activity {
     private static final int COLOR_LINE = Color.rgb(43, 63, 71);
 
     private TextView statusText;
+    private TextView sharedFolderText;
     private TextView networkText;
     private TextView linkText;
     private TextView codeText;
@@ -327,7 +332,11 @@ public final class MainActivity extends Activity {
                 {DeskStore.FEATURE_SCREEN, "Phone screen to the laptop"},
                 {DeskStore.FEATURE_CLIPBOARD, "Shared clipboard (copy / paste both ways)"},
                 {DeskStore.FEATURE_NOTIFICATIONS, "Phone notifications on the laptop"},
-                {DeskStore.FEATURE_REMOTE, "Phone touchpad and keyboard (Remote tab)"}};
+                {DeskStore.FEATURE_REMOTE, "Phone touchpad and keyboard (Remote tab)"},
+                {DeskStore.FEATURE_MESSAGES, "Texts (SMS) read and sent from the laptop"},
+                {DeskStore.FEATURE_CALLS, "Call log on the laptop"},
+                {DeskStore.FEATURE_CAMERA, "Phone camera as a webcam on the laptop"},
+                {DeskStore.FEATURE_MEDIA, "Playing-media controls on the laptop"}};
         for (String[] row : featureRows) {
             final String key = row[0];
             Switch toggle = new Switch(this);
@@ -1148,6 +1157,33 @@ public final class MainActivity extends Activity {
         heading.setPadding(dp(4), 0, dp(4), dp(12));
         parent.addView(heading);
 
+        LinearLayout allowancesColumn = new LinearLayout(this);
+        allowancesColumn.setOrientation(LinearLayout.VERTICAL);
+        Button allowTextsCalls = button("Allow texts & calls on the laptop", COLOR_SOFT);
+        allowTextsCalls.setTextColor(COLOR_INK);
+        allowTextsCalls.setOnClickListener(v -> requestPermissions(
+                new String[]{android.Manifest.permission.READ_SMS,
+                        android.Manifest.permission.SEND_SMS,
+                        android.Manifest.permission.READ_CALL_LOG},
+                REQUEST_DESK_PERMISSIONS));
+        Button allowCamera = button("Allow camera as a webcam", COLOR_SOFT);
+        allowCamera.setTextColor(COLOR_INK);
+        allowCamera.setOnClickListener(v -> requestPermissions(
+                new String[]{android.Manifest.permission.CAMERA}, REQUEST_DESK_PERMISSIONS));
+        Button openNotificationAccess = button("Notification access (for mirroring)", COLOR_SOFT);
+        openNotificationAccess.setTextColor(COLOR_INK);
+        openNotificationAccess.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+            } catch (Exception failed) {
+                Toast.makeText(this, "Open Settings → Notifications → Device & app notifications to allow PocketBridge.", Toast.LENGTH_LONG).show();
+            }
+        });
+        allowancesColumn.addView(allowTextsCalls, matchWrap());
+        allowancesColumn.addView(allowCamera, matchWrap());
+        allowancesColumn.addView(openNotificationAccess, matchWrap());
+        addCard(parent, "ALLOWANCES · ONLY WHEN YOU ASK", allowancesColumn);
+
         clipboardInput = new EditText(this);
         clipboardInput.setHint("Clipboard text shared with the laptop");
         clipboardInput.setMinLines(2);
@@ -1200,6 +1236,63 @@ public final class MainActivity extends Activity {
         clipboardColumn.addView(pullClipboard, matchWrap());
         clipboardColumn.addView(copyShared, matchWrap());
         clipboardColumn.addView(sendClipboard, matchWrap());
+        Button sendPicture = button("Send phone clipboard picture to laptop", COLOR_SOFT);
+        sendPicture.setTextColor(COLOR_INK);
+        sendPicture.setOnClickListener(v -> {
+            String raw = getSavedHelperLink();
+            if (raw == null || raw.trim().isEmpty()) {
+                Toast.makeText(this, "No computer paired yet. Paste the helper link on the Overview first.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            background.execute(() -> {
+                byte[] png = readPhoneClipboardImagePng();
+                if (png == null || png.length == 0) {
+                    runOnUiThread(() -> Toast.makeText(this,
+                            "No picture on this phone's clipboard. Copy an image first.", Toast.LENGTH_LONG).show());
+                    return;
+                }
+                DeskStore.setClipboardImage(this, png, "phone", 0, 0);
+                try {
+                    HelperLink link = resolveHelper(raw);
+                    remoteHelper = link;
+                    HelperClient.postClipboardImage(link, png, "phone");
+                    runOnUiThread(() -> Toast.makeText(this, "Picture is on the laptop clipboard.", Toast.LENGTH_SHORT).show());
+                } catch (Exception error) {
+                    String message = error.getMessage() == null ? "Could not reach the laptop." : error.getMessage();
+                    runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+                }
+            });
+        });
+        clipboardColumn.addView(sendPicture, matchWrap());
+        Button getPicture = button("Copy the laptop's shared picture here", COLOR_SOFT);
+        getPicture.setTextColor(COLOR_INK);
+        getPicture.setOnClickListener(v -> {
+            String raw = getSavedHelperLink();
+            if (raw == null || raw.trim().isEmpty()) {
+                Toast.makeText(this, "No computer paired yet. Paste the helper link on the Overview first.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            background.execute(() -> {
+                try {
+                    HelperLink link = resolveHelper(raw);
+                    remoteHelper = link;
+                    HelperClient.HelperImage remote = HelperClient.getClipboardImage(link);
+                    if (remote == null || remote.png.length == 0) {
+                        runOnUiThread(() -> Toast.makeText(this, "The laptop has no shared picture yet.", Toast.LENGTH_LONG).show());
+                        return;
+                    }
+                    DeskStore.setClipboardImage(this, remote.png, remote.source, remote.width, remote.height);
+                    applySharedClipboardImageToPhone(remote.png);
+                    runOnUiThread(() -> Toast.makeText(this, "Picture copied — long-press Paste anywhere.", Toast.LENGTH_LONG).show());
+                } catch (Exception error) {
+                    String message = error.getMessage() == null ? "Could not reach the laptop." : error.getMessage();
+                    runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+                }
+            });
+        });
+        clipboardColumn.addView(getPicture, matchWrap());
         addCard(parent, "SHARED CLIPBOARD", clipboardColumn);
 
         deskNotificationsText = new TextView(this);
@@ -1351,6 +1444,81 @@ public final class MainActivity extends Activity {
         } catch (Exception ignored) { }
     }
 
+    /** Pulls the laptop's shared clipboard picture (best effort, silent). */
+    private void pullHelperClipboardImage(HelperLink link) {
+        if (!DeskStore.featureEnabled(this, DeskStore.FEATURE_CLIPBOARD)) return;
+        try {
+            HelperClient.HelperImage remote = HelperClient.getClipboardImage(link);
+            if (remote == null || remote.png.length == 0) return;
+            DeskStore.ClipboardImage local = DeskStore.clipboardImage(this);
+            boolean same = local != null && (local.version == remote.version || local.bytes == remote.png.length);
+            if (!same || local == null) {
+                DeskStore.setClipboardImage(this, remote.png, remote.source, remote.width, remote.height);
+            }
+        } catch (Exception ignored) {
+            // Pictures ride along with text sync; a failure here must not
+            // break the text path that shares this background task.
+        }
+    }
+
+    /** Shows anything the laptop queued with /notify on this phone. */
+    private void drainHelperNotifications(HelperLink link) {
+        try {
+            org.json.JSONArray pending = HelperClient.fetchPendingNotifications(link);
+            for (int i = 0; i < pending.length(); i++) {
+                JSONObject item = pending.optJSONObject(i);
+                if (item == null) continue;
+                DeskActions.postNotification(this, item.optString("title", "PocketBridge"),
+                        item.optString("text", ""));
+            }
+        } catch (Exception ignored) {
+            // Connectivity hiccup: the queue stays on the laptop for the next sync.
+        }
+    }
+
+    /** Reads a picture Uri out of the phone clipboard, or null when there is none. */
+    private byte[] readPhoneClipboardImagePng() {
+        try {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard == null || !clipboard.hasPrimaryClip()) return null;
+            ClipData clip = clipboard.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return null;
+            android.net.Uri uri = clip.getItemAt(0).getUri();
+            if (uri == null) return null;
+            Bitmap bitmap;
+            try (java.io.InputStream stream = getContentResolver().openInputStream(uri)) {
+                if (stream == null) return null;
+                bitmap = BitmapFactory.decodeStream(stream);
+            }
+            if (bitmap == null) return null;
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+            return out.toByteArray();
+        } catch (Exception failed) {
+            return null;
+        }
+    }
+
+    /** Puts the shared picture on this phone's clipboard as a readable Uri. */
+    private void applySharedClipboardImageToPhone(byte[] png) {
+        try {
+            java.io.File cache = new java.io.File(getCacheDir(), "clipboard.png");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(cache)) {
+                out.write(png);
+            }
+            android.net.Uri uri = ClipboardImageProvider.imageUri(this);
+            ClipData clip = ClipData.newUri(getContentResolver(), "PocketBridge picture", uri);
+            Intent grant = new Intent();
+            grant.setData(uri);
+            grant.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            clip.getItemAt(0).setIntent(grant);
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard != null) clipboard.setPrimaryClip(clip);
+        } catch (Exception ignored) {
+            // The picture is still stored in the desk; only the paste shortcut failed.
+        }
+    }
+
     private void pushClipboardToHelper(String text) {
         String raw = getSavedHelperLink();
         if (raw == null || raw.trim().isEmpty()) return;
@@ -1360,6 +1528,7 @@ public final class MainActivity extends Activity {
                 HelperLink link = resolveHelper(raw);
                 remoteHelper = link;
                 HelperClient.postClipboard(link, text, "phone");
+                drainHelperNotifications(link);
             } catch (Exception ignored) {
                 // The listener must stay silent; the Desk page's buttons report problems.
             }
@@ -1380,6 +1549,8 @@ public final class MainActivity extends Activity {
                 adoptResolvedHelper(raw, link);
                 remoteHelper = link;
                 HelperClient.HelperClipboard remote = HelperClient.getClipboard(link);
+                pullHelperClipboardImage(link);
+                drainHelperNotifications(link);
                 String clean = DeskStore.sanitiseClipboard(remote.text);
                 if (clean == null) {
                     runOnUiThread(() -> {
@@ -1559,7 +1730,57 @@ public final class MainActivity extends Activity {
     }
 
     /** Library tab: laptop files only. */
+    private void refreshSharedFolderText() {
+        if (sharedFolderText == null) return;
+        String name = DeskStore.sharedFolderName(this);
+        if (name == null || name.isEmpty() || PhoneFolder.root(this) == null) {
+            sharedFolderText.setText("No shared folder yet. Pick one and the laptop browser can browse, "
+                    + "download and upload inside it (Files feature on).");
+        } else {
+            sharedFolderText.setText("Sharing: " + name + ". The laptop browser sees this folder under Files.");
+        }
+    }
+
     private void buildLibraryTab(LinearLayout parent) {
+        LinearLayout sharedColumn = new LinearLayout(this);
+        sharedColumn.setOrientation(LinearLayout.VERTICAL);
+        sharedFolderText = new TextView(this);
+        sharedFolderText.setTextColor(COLOR_INK);
+        sharedFolderText.setTextSize(14);
+        sharedFolderText.setLineSpacing(dp(3), 1f);
+        sharedFolderText.setPadding(0, 0, 0, dp(8));
+        refreshSharedFolderText();
+        Button chooseFolder = button("Choose shared folder", COLOR_GREEN);
+        chooseFolder.setOnClickListener(v -> {
+            Intent tree = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            tree.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            try {
+                startActivityForResult(tree, REQUEST_SHARED_FOLDER);
+            } catch (Exception failed) {
+                Toast.makeText(this, "This phone has no folder picker available.", Toast.LENGTH_LONG).show();
+            }
+        });
+        Button clearFolder = button("Forget shared folder", COLOR_SOFT);
+        clearFolder.setTextColor(COLOR_INK);
+        clearFolder.setOnClickListener(v -> {
+            String uri = DeskStore.sharedFolderUri(this);
+            DeskStore.clearSharedFolder(this);
+            if (uri != null && !uri.isEmpty()) {
+                try {
+                    getContentResolver().releasePersistableUriPermission(android.net.Uri.parse(uri),
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                } catch (Exception ignored) { }
+            }
+            refreshSharedFolderText();
+            Toast.makeText(this, "Shared folder forgotten. The laptop can no longer browse it.", Toast.LENGTH_SHORT).show();
+        });
+        sharedColumn.addView(sharedFolderText, matchWrap());
+        sharedColumn.addView(chooseFolder, matchWrap());
+        sharedColumn.addView(clearFolder, matchWrap());
+        addCard(parent, "SHARED FOLDER · FOR THE LAPTOP BROWSER", sharedColumn);
+
         laptopLibrarySection = new LinearLayout(this);
         laptopLibrarySection.setOrientation(LinearLayout.VERTICAL);
         parent.addView(laptopLibrarySection, matchWrap());
@@ -2689,6 +2910,26 @@ public final class MainActivity extends Activity {
                 } else if (data.getData() != null) selected.add(data.getData());
                 for (android.net.Uri uri : selected) savePhoneFileForLaptop(uri);
                 if (selected.size() > 1) Toast.makeText(this, "Queued " + selected.size() + " files in order.", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        if (requestCode == REQUEST_SHARED_FOLDER) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                android.net.Uri tree = data.getData();
+                try {
+                    getContentResolver().takePersistableUriPermission(tree,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                } catch (Exception failed) {
+                    Toast.makeText(this, "Android would not keep access to that folder.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                String name = tree.getLastPathSegment();
+                if (name == null || name.isEmpty()) name = "Shared folder";
+                int colon = name.lastIndexOf(':');
+                if (colon >= 0 && colon + 1 < name.length()) name = name.substring(colon + 1);
+                DeskStore.setSharedFolder(this, tree.toString(), name);
+                refreshSharedFolderText();
+                Toast.makeText(this, "Shared folder set: " + name, Toast.LENGTH_LONG).show();
             }
             return;
         }

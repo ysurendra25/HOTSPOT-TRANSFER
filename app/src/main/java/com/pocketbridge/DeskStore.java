@@ -42,15 +42,26 @@ final class DeskStore {
     static final String FEATURE_CLIPBOARD = "clipboard";
     static final String FEATURE_NOTIFICATIONS = "notifications";
     static final String FEATURE_REMOTE = "remote";
+    static final String FEATURE_MESSAGES = "messages";
+    static final String FEATURE_CALLS = "calls";
+    static final String FEATURE_CAMERA = "camera";
+    static final String FEATURE_MEDIA = "media";
     private static final String[] FEATURE_KEYS = {
-            FEATURE_FILES, FEATURE_SCREEN, FEATURE_CLIPBOARD, FEATURE_NOTIFICATIONS, FEATURE_REMOTE };
+            FEATURE_FILES, FEATURE_SCREEN, FEATURE_CLIPBOARD, FEATURE_NOTIFICATIONS, FEATURE_REMOTE,
+            FEATURE_MESSAGES, FEATURE_CALLS, FEATURE_CAMERA, FEATURE_MEDIA };
+
+    /** Privacy-sensitive phone features start off and are switched on in Overview. */
+    private static boolean defaultOn(String key) {
+        return !(FEATURE_MESSAGES.equals(key) || FEATURE_CALLS.equals(key)
+                || FEATURE_CAMERA.equals(key) || FEATURE_MEDIA.equals(key));
+    }
 
     private DeskStore() { }
 
     // ------------------------------------------------------------------ features
 
     static boolean featureEnabled(Context context, String key) {
-        return prefs(context).getBoolean(key, true);
+        return prefs(context).getBoolean(key, defaultOn(key));
     }
 
     static void setFeatureEnabled(Context context, String key, boolean enabled) {
@@ -68,7 +79,7 @@ final class DeskStore {
         SharedPreferences preferences = prefs(context);
         try {
             for (String key : FEATURE_KEYS) {
-                features.put(key, preferences.getBoolean(key, true));
+                features.put(key, preferences.getBoolean(key, defaultOn(key)));
             }
         } catch (Exception ignored) { }
         return features;
@@ -141,6 +152,7 @@ final class DeskStore {
             Clipboard next = new Clipboard(clean, source, System.currentTimeMillis(), current.version + 1);
             JSONObject state = readState(context);
             try { state.put("clipboard", next.toJson()); } catch (Exception ignored) { }
+            pushClipboardHistory(state, next);
             writeState(context, state);
             return next;
         }
@@ -175,6 +187,11 @@ final class DeskStore {
      * a listener service can call this for every post without checking first.
      */
     static boolean addNotification(Context context, String title, String text, String packageName) {
+        return addNotification(context, title, text, packageName, "", 0, "", false, false);
+    }
+
+    static boolean addNotification(Context context, String title, String text, String packageName,
+                                   String key, int id, String tag, boolean replyable, boolean otp) {
         String cleanTitle = title == null ? "" : title.trim();
         String cleanText = text == null ? "" : text.trim();
         if (cleanTitle.isEmpty() && cleanText.isEmpty()) return false;
@@ -188,7 +205,12 @@ final class DeskStore {
                         .put("title", cleanTitle.length() > 200 ? cleanTitle.substring(0, 200) : cleanTitle)
                         .put("text", cleanText.length() > 500 ? cleanText.substring(0, 500) : cleanText)
                         .put("package", packageName == null ? "" : packageName)
-                        .put("time", System.currentTimeMillis()));
+                        .put("time", System.currentTimeMillis())
+                        .put("key", key == null ? "" : key)
+                        .put("id", id)
+                        .put("tag", tag == null ? "" : tag)
+                        .put("replyable", replyable)
+                        .put("otp", otp));
             } catch (Exception ignored) { }
             JSONArray kept = new JSONArray();
             for (int i = Math.max(0, items.length() - MAX_NOTIFICATIONS); i < items.length(); i++) {
@@ -206,6 +228,261 @@ final class DeskStore {
             try { state.put("notifications", new JSONArray()); } catch (Exception ignored) { }
             writeState(context, state);
         }
+    }
+
+    // ------------------------------------------------------------------ clipboard history
+
+    /** Newest text last-on-change first; capped, and skipped when identical to the newest entry. */
+    private static void pushClipboardHistory(JSONObject state, Clipboard next) {
+        JSONArray history = state.optJSONArray("clipboardHistory");
+        if (history == null) history = new JSONArray();
+        JSONArray rebuilt = new JSONArray();
+        try {
+            rebuilt.put(new JSONObject()
+                    .put("text", next.text.length() > 5000 ? next.text.substring(0, 5000) : next.text)
+                    .put("source", next.source)
+                    .put("time", next.updatedAt));
+            for (int i = 0; i < history.length() && rebuilt.length() < 10; i++) {
+                JSONObject item = history.optJSONObject(i);
+                if (item == null) continue;
+                if (item.optString("text", "").equals(next.text)) continue;
+                rebuilt.put(item);
+            }
+            state.put("clipboardHistory", rebuilt);
+        } catch (Exception ignored) { }
+    }
+
+    /** Recent shared-clipboard texts, newest first. */
+    static JSONArray clipboardHistory(Context context) {
+        synchronized (LOCK) {
+            JSONArray stored = readState(context).optJSONArray("clipboardHistory");
+            JSONArray result = new JSONArray();
+            if (stored != null) {
+                for (int i = 0; i < stored.length(); i++) {
+                    JSONObject item = stored.optJSONObject(i);
+                    if (item != null) result.put(item);
+                }
+            }
+            return result;
+        }
+    }
+
+    // ------------------------------------------------------------------ transfers
+
+    /** Records one finished transfer for the unified Transfers list (newest first when read). */
+    static void recordTransfer(Context context, String name, String direction, long size, boolean ok) {
+        synchronized (LOCK) {
+            try {
+                JSONObject state = readState(context);
+                JSONArray items = state.optJSONArray("transfers");
+                if (items == null) items = new JSONArray();
+                items.put(new JSONObject()
+                        .put("name", name == null ? "" : name)
+                        .put("direction", "download".equals(direction) ? "download" : "upload")
+                        .put("size", size)
+                        .put("ok", ok)
+                        .put("time", System.currentTimeMillis()));
+                JSONArray kept = new JSONArray();
+                for (int i = Math.max(0, items.length() - 30); i < items.length(); i++) {
+                    kept.put(items.optJSONObject(i));
+                }
+                state.put("transfers", kept);
+                writeState(context, state);
+            } catch (Exception ignored) { }
+        }
+    }
+
+    /** Recent transfers, newest first. */
+    static JSONArray transfers(Context context) {
+        synchronized (LOCK) {
+            JSONArray stored = readState(context).optJSONArray("transfers");
+            JSONArray result = new JSONArray();
+            if (stored != null) {
+                for (int i = stored.length() - 1; i >= 0; i--) {
+                    JSONObject item = stored.optJSONObject(i);
+                    if (item != null) result.put(item);
+                }
+            }
+            return result;
+        }
+    }
+
+    // ------------------------------------------------------------------ shared folder + helper link
+
+    static String sharedFolderUri(Context context) {
+        return prefs(context).getString("shared_folder_uri", "");
+    }
+
+    static String sharedFolderName(Context context) {
+        return prefs(context).getString("shared_folder_name", "");
+    }
+
+    static void setSharedFolder(Context context, String uri, String name) {
+        prefs(context).edit()
+                .putString("shared_folder_uri", uri == null ? "" : uri)
+                .putString("shared_folder_name", name == null ? "" : name)
+                .apply();
+    }
+
+    static void clearSharedFolder(Context context) {
+        setSharedFolder(context, "", "");
+    }
+
+    /** The helper link saved by the main screen (its private preferences file). */
+    static String savedHelperLink(Context context) {
+        try {
+            return context.getSharedPreferences("MainActivity", Context.MODE_PRIVATE)
+                    .getString("laptop_helper_link", "");
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    // ------------------------------------------------------------------ per-app notification rules
+
+    static boolean isMuted(Context context, String packageName) {
+        if (packageName == null || packageName.isEmpty()) return false;
+        return prefs(context).getStringSet("muted_packages", java.util.Collections.emptySet()).contains(packageName);
+    }
+
+    static java.util.List<String> mutedPackages(Context context) {
+        java.util.List<String> out = new java.util.ArrayList<>(
+                prefs(context).getStringSet("muted_packages", java.util.Collections.emptySet()));
+        java.util.Collections.sort(out);
+        return out;
+    }
+
+    static void setMuted(Context context, String packageName, boolean muted) {
+        if (packageName == null || packageName.isEmpty()) return;
+        java.util.Set<String> set = new java.util.HashSet<>(
+                prefs(context).getStringSet("muted_packages", java.util.Collections.emptySet()));
+        if (muted) set.add(packageName); else set.remove(packageName);
+        prefs(context).edit().putStringSet("muted_packages", set).apply();
+    }
+
+    // ------------------------------------------------------------------ clipboard images
+
+    /** One shared clipboard picture (PNG bytes live in filesDir, metadata here). */
+    static final class ClipboardImage {
+        final long version;
+        final String source;
+        final long updatedAt;
+        final int width;
+        final int height;
+        final long bytes;
+
+        ClipboardImage(long version, String source, long updatedAt, int width, int height, long bytes) {
+            this.version = version;
+            this.source = normalizeSource(source);
+            this.updatedAt = updatedAt;
+            this.width = width;
+            this.height = height;
+            this.bytes = bytes;
+        }
+
+        JSONObject toJson() {
+            JSONObject json = new JSONObject();
+            try {
+                json.put("version", version)
+                        .put("source", source)
+                        .put("updatedAt", updatedAt)
+                        .put("width", width)
+                        .put("height", height)
+                        .put("bytes", bytes);
+            } catch (Exception ignored) { }
+            return json;
+        }
+    }
+
+    private static File imageFile(Context context) {
+        return new File(context.getFilesDir(), "clipboard-image.png");
+    }
+
+    /** The current shared picture metadata, or null when nothing was shared yet. */
+    static ClipboardImage clipboardImage(Context context) {
+        synchronized (LOCK) {
+            JSONObject stored = readState(context).optJSONObject("clipboardImage");
+            if (stored == null) return null;
+            long version = stored.optLong("version", 0);
+            if (version == 0) return null;
+            return new ClipboardImage(version, stored.optString("source", "phone"),
+                    stored.optLong("updatedAt", 0), stored.optInt("width", 0),
+                    stored.optInt("height", 0), stored.optLong("bytes", 0));
+        }
+    }
+
+    /**
+     * Stores a shared picture. The version bumps only when the bytes actually
+     * change, mirroring the text clipboard's echo protection.
+     */
+    static ClipboardImage setClipboardImage(Context context, byte[] png, String source, int width, int height) {
+        if (png == null || png.length == 0) return clipboardImage(context);
+        synchronized (LOCK) {
+            ClipboardImage current = clipboardImage(context);
+            byte[] existing = readImageFile(context);
+            if (existing != null && java.util.Arrays.equals(existing, png)) return current;
+            File file = imageFile(context);
+            File temp = new File(context.getFilesDir(), "clipboard-image.png.tmp");
+            try (FileOutputStream stream = new FileOutputStream(temp)) {
+                stream.write(png);
+                stream.getFD().sync();
+            } catch (Exception failed) {
+                //noinspection ResultOfMethodCallIgnored
+                temp.delete();
+                return current;
+            }
+            if (!temp.renameTo(file)) {
+                try (FileOutputStream stream = new FileOutputStream(file)) {
+                    stream.write(png);
+                } catch (Exception ignored) { }
+                //noinspection ResultOfMethodCallIgnored
+                temp.delete();
+            }
+            ClipboardImage next = new ClipboardImage(current == null ? 1 : current.version + 1,
+                    source, System.currentTimeMillis(), width, height, png.length);
+            JSONObject state = readState(context);
+            try { state.put("clipboardImage", next.toJson()); } catch (Exception ignored) { }
+            writeState(context, state);
+            return next;
+        }
+    }
+
+    /** The shared picture bytes, or null when there is none. */
+    static byte[] clipboardImageBytes(Context context) {
+        synchronized (LOCK) {
+            return readImageFile(context);
+        }
+    }
+
+    private static byte[] readImageFile(Context context) {
+        File file = imageFile(context);
+        if (!file.isFile()) return null;
+        try (InputStream stream = new FileInputStream(file)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = stream.read(buffer)) != -1) out.write(buffer, 0, read);
+            return out.toByteArray();
+        } catch (Exception error) {
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------------ one-time codes
+
+    private static final java.util.regex.Pattern OTP_AFTER_KEYWORD =
+            java.util.regex.Pattern.compile("(?i)(?:code|otp|verification|verify|passcode|pin)[^0-9]{0,24}(\\d{4,8})");
+    private static final java.util.regex.Pattern OTP_BEFORE_KEYWORD =
+            java.util.regex.Pattern.compile("(\\d{4,8})[^0-9]{0,24}(?i)(?:code|otp|verification|verify|passcode)");
+
+    /** The likely one-time code mentioned in a notification, or null (used for OTP auto-copy). */
+    static String detectOtp(String text) {
+        if (text == null) return null;
+        java.util.regex.Matcher matcher = OTP_AFTER_KEYWORD.matcher(text);
+        if (matcher.find()) return matcher.group(1);
+        matcher = OTP_BEFORE_KEYWORD.matcher(text);
+        if (matcher.find()) return matcher.group(1);
+        return null;
     }
 
     // ------------------------------------------------------------------ storage

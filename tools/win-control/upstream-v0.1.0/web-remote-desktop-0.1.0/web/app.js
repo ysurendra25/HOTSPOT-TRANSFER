@@ -920,6 +920,46 @@ document.getElementById('clipCopy').addEventListener('click', async () => {
 });
 setInterval(() => { if (openTray === 'clip') refreshHelperClipboard(); }, 4000);
 
+// ---- shared clipboard picture + PC -> phone notification ----
+document.getElementById('clipImgPaste').addEventListener('click', async () => {
+  try {
+    const r = await fetch(authed('/clipboard-image/data'));
+    if (!r.ok) { toast('No shared picture yet'); return; }
+    const blob = await r.blob();
+    if (!navigator.clipboard || !window.ClipboardItem) throw new Error('clipboard api unavailable');
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    toast('Shared picture copied — paste it here');
+  } catch { toast('Could not copy the picture (browser permission?)'); }
+});
+document.getElementById('clipImgSend').addEventListener('click', async () => {
+  try {
+    const items = await navigator.clipboard.read();
+    let blob = null;
+    for (const item of items) {
+      const type = item.types.find(t => t === 'image/png') || item.types.find(t => t.startsWith('image/'));
+      if (type) { blob = await item.getType(type); break; }
+    }
+    if (!blob) { toast('No picture on this clipboard — copy an image first'); return; }
+    const r = await fetch(authed('/clipboard-image?source=laptop'), { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: blob });
+    if (!r.ok) throw new Error('send failed');
+    toast('Picture sent to the phone clipboard');
+  } catch { toast('Could not send the picture'); }
+});
+document.getElementById('clipNotify').addEventListener('click', async () => {
+  const title = prompt('Notification title:', 'PocketBridge');
+  if (title === null) return;
+  const text = prompt('Notification text:', '');
+  if (text === null) return;
+  try {
+    const r = await fetch(authed('/notify'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, text }),
+    });
+    toast(r.ok ? 'Phone will show it on its next sync' : 'Could not queue that notification');
+  } catch { toast('Could not queue that notification'); }
+});
+
+
 // Tapping the picture puts the trays away — they're transient, not fixtures.
 stage.addEventListener('touchstart', () => { if (openTray) setTray(openTray); }, { passive: true });
 

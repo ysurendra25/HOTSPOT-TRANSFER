@@ -36,9 +36,9 @@ def main():
 
     # 1. Routes the page asks for must exist in the server.
     served = set()
-    for match in re.finditer(r'path\.equals\("(/[^"]+)"\)', server):
+    for match in re.finditer(r'(?:path|clean)\.equals\("(/[^"]+)"\)', server):
         served.add(match.group(1))
-    prefixes = [m.group(1) for m in re.finditer(r'path\.startsWith\("(/[^"]+)"\)', server)]
+    prefixes = [m.group(1) for m in re.finditer(r'(?:path|clean)\.startsWith\("(/[^"]+)"\)', server)]
 
     requested = set()
     for match in re.finditer(r"endpoint\('(/api/[^'?]+)", html):
@@ -83,6 +83,15 @@ def main():
         "transfer immediately refreshes chat": "await refreshMessages();",
         "chat file picker": 'id="chatFile"',
         "desk clipboard route": "endpoint('/api/clipboard')",
+        "desk shared-folder route": "endpoint('/api/files/list?path='",
+        "desk shared-folder upload route": "'/api/files/upload?dest='",
+        "desk sms route": "endpoint('/api/sms/threads')",
+        "desk calls route": "endpoint('/api/calls')",
+        "desk camera route": "endpoint('/api/camera/stream')",
+        "desk media route": "endpoint('/api/media')",
+        "desk transfers route": "endpoint('/api/transfers')",
+        "desk notification dismiss route": "'/api/notification/dismiss'",
+        "desk notification rules route": "'/api/notifications/rules'",
         "desk notifications route": "endpoint('/api/notifications')",
         "desk tab refreshes when opened": "if (name === 'desk') refreshDesk();",
         "music play control": 'id="musicPlayPause"',

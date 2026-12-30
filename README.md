@@ -4,7 +4,7 @@ PocketBridge is an open-source Android app for sharing phone media and the phone
 
 See the illustrated [quick-start guide](docs/QUICK_START_GUIDE.md) for connecting, browsing, and screen sharing.
 
-## Version 0.7.0.0 — one desk: phone + laptop as peers
+## Version 0.8.0.0 — one desk: phone + laptop as peers (Phase 2 files parity + Phase 3 phone identity)
 
 PocketBridge now follows the TwinDesk model for a phone + Windows laptop pair
 (see [docs/TWINDESK_PLAN.md](docs/TWINDESK_PLAN.md) for the audit of every
@@ -21,6 +21,15 @@ earlier version and the phased plan):
   other — the Windows helper syncs with real Windows apps, and the laptop
   browser gained a Desk tab with the same clipboard and the phone's mirrored
   notifications. Chat stays as the drop between devices.
+- **Shared folder, texts, calls, camera, media (0.8.0.0).** Pick a folder on
+  the phone and browse/download/upload/rename/delete it from the laptop Desk
+  tab (drag-and-drop uploads, resumable); read and send SMS, see the call log,
+  battery and storage; watch the phone camera as a webcam; control the phone's
+  playing media; reply to, dismiss or mute mirrored notifications (one-time
+  codes copy themselves to the shared clipboard); ring/torch/volume/notify the
+  phone from the laptop; and copy pictures through the shared clipboard too.
+  Quick Settings tiles open the app and ring the phone. The new switches
+  (Messages, Calls, Camera, Media) start off and need their Android permission.
 - **"Send to computer"** in Android's share menu, and **`pocketbridge.local`**
   answers on the hotspot so the laptop can type a name instead of the numeric
   address. Tabs are now Overview · Screen · Files · Remote · Desk · Clone.

@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
 import android.net.Uri;
+import androidx.documentfile.provider.DocumentFile;
 import android.os.ParcelFileDescriptor;
 import android.util.LruCache;
 
@@ -87,6 +88,7 @@ final class MediaHttpServer {
     private final String code;
     private final String token;
     private final MediaRepository media;
+    private volatile CameraStreamer cameraStreamer;
     private final VideoCompatibility videoCompatibility;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicInteger badCodes = new AtomicInteger(0);
@@ -213,6 +215,7 @@ final class MediaHttpServer {
 
     void stop() {
         running.set(false);
+        try { if (cameraStreamer != null) cameraStreamer.stop(); } catch (Exception ignored) { }
         try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) { }
         // Blocking socket I/O ignores thread interrupts, so a playing video or a
         // screen stream would outlive the share unless its socket is closed.
@@ -255,7 +258,7 @@ final class MediaHttpServer {
             try { if (lengthText != null) declaredLength = Long.parseLong(lengthText.trim()); } catch (Exception ignoredLength) { }
             // Refuse an oversized body before reading it. Reading first would tie up a
             // worker for the whole socket timeout while a too-large upload drained.
-            boolean uploadRequest = method.equals("POST") && path.equals("/api/upload");
+            boolean uploadRequest = method.equals("POST") && (path.equals("/api/upload") || path.equals("/api/files/upload"));
             long maxRequestBytes = uploadRequest ? MAX_UPLOAD_BYTES : MAX_JSON_BODY_BYTES;
             if (method.equals("POST") && declaredLength > maxRequestBytes) {
                 respond(output, 413, "application/json; charset=utf-8",
@@ -384,6 +387,7 @@ final class MediaHttpServer {
                     return;
                 }
                 ChatStore.appendFile(context, safeName, destination.getName(), receivedBytes, "laptop");
+                rememberTransfer(safeName, "upload", receivedBytes, true);
                 respond(output, 201, "application/json; charset=utf-8",
                         new JSONObject().put("ok", true).put("name", safeName).put("bytes", receivedBytes).toString(), null);
                 return;
@@ -417,6 +421,7 @@ final class MediaHttpServer {
                 respond(output, 201, "application/json; charset=utf-8", "{\"ok\":true}", null);
                 return;
             }
+            if (routeDesk(socket, output, input, target, path, method, headers, body, declaredLength)) return;
             // The desk: shared clipboard + mirrored notifications + feature switches.
             // A switched-off feature is refused here, not just hidden in the UI.
             if (path.equals("/api/desk/status") && method.equals("GET")) {
@@ -429,6 +434,8 @@ final class MediaHttpServer {
                         .put("clipboardVersion", clip.version)
                         .put("clipboardSource", clip.source)
                         .put("notifications", DeskStore.notifications(context).length())
+                        .put("battery", DeskActions.batteryJson(context))
+                        .put("sharedFolder", DeskStore.sharedFolderName(context))
                         .put("helperLinked", !laptopHelperLink.isEmpty());
                 respond(output, 200, "application/json; charset=utf-8", status.toString(), null);
                 return;
@@ -436,7 +443,9 @@ final class MediaHttpServer {
             if (path.equals("/api/desk/features") && method.equals("POST")) {
                 JSONObject request = new JSONObject(new String(body, StandardCharsets.UTF_8));
                 String[] keys = {DeskStore.FEATURE_FILES, DeskStore.FEATURE_SCREEN,
-                        DeskStore.FEATURE_CLIPBOARD, DeskStore.FEATURE_NOTIFICATIONS, DeskStore.FEATURE_REMOTE};
+                        DeskStore.FEATURE_CLIPBOARD, DeskStore.FEATURE_NOTIFICATIONS, DeskStore.FEATURE_REMOTE,
+                        DeskStore.FEATURE_MESSAGES, DeskStore.FEATURE_CALLS,
+                        DeskStore.FEATURE_CAMERA, DeskStore.FEATURE_MEDIA};
                 for (String key : keys) {
                     if (request.has(key)) DeskStore.setFeatureEnabled(context, key, request.optBoolean(key, true));
                 }
@@ -1279,5 +1288,516 @@ final class MediaHttpServer {
     private static boolean constantTimeEquals(String expected, String actual) {
         if (expected == null || actual == null) return false;
         return java.security.MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), actual.getBytes(StandardCharsets.UTF_8));
+    }
+
+    // ------------------------------------------------------------ desk routes (phone features for the PC)
+
+    private static final String JSON_CT = "application/json; charset=utf-8";
+
+    private static JSONObject parseBody(byte[] body) {
+        if (body == null || body.length == 0) return new JSONObject();
+        try {
+            return new JSONObject(new String(body, StandardCharsets.UTF_8));
+        } catch (Exception invalid) {
+            return new JSONObject();
+        }
+    }
+
+    private static void jsonOut(OutputStream output, int status, String json) throws Exception {
+        respond(output, status, JSON_CT, json, "Cache-Control: no-store\r\n");
+    }
+
+    private static void jsonError(OutputStream output, int status, String message) throws Exception {
+        jsonOut(output, status, new JSONObject().put("error", message).toString());
+    }
+
+    private static String parentOf(String sub) {
+        if (sub == null) return "";
+        String cleaned = sub.replace('\\', '/');
+        while (cleaned.endsWith("/")) cleaned = cleaned.substring(0, cleaned.length() - 1);
+        int slash = cleaned.lastIndexOf('/');
+        return slash <= 0 ? "" : cleaned.substring(0, slash);
+    }
+
+    private static String lastSegment(String sub) {
+        if (sub == null) return "";
+        String cleaned = sub.replace('\\', '/');
+        while (cleaned.endsWith("/")) cleaned = cleaned.substring(0, cleaned.length() - 1);
+        int slash = cleaned.lastIndexOf('/');
+        return slash < 0 ? cleaned : cleaned.substring(slash + 1);
+    }
+
+    private void rememberTransfer(String name, String direction, long size, boolean ok) {
+        try {
+            DeskStore.recordTransfer(context, name, direction, size, ok);
+        } catch (Exception ignored) {
+            // The transfer itself already succeeded; bookkeeping must not fail it.
+        }
+    }
+
+    /** Routes that serve phone-side desk features. Returns true when handled. */
+    private boolean routeDesk(Socket socket, OutputStream output, BufferedInputStream input, Uri target, String path,
+                              String method, Map<String, String> headers, byte[] body,
+                              long declaredLength) throws Exception {
+        path = path.length() > 1 && path.endsWith("/")
+                ? path.substring(0, path.length() - 1) : path;
+        if (path.equals("/api/transfers")) {
+            if (!method.equals("GET")) { jsonError(output, 405, "GET only."); return true; }
+            jsonOut(output, 200, new JSONObject()
+                    .put("transfers", DeskStore.transfers(context)).toString());
+            return true;
+        }
+        if (path.startsWith("/api/files")) {
+            if (!featureOn(output, DeskStore.FEATURE_FILES)) return true;
+            return routePhoneFiles(socket, input, target, path, method, headers, body, declaredLength);
+        }
+        if (path.startsWith("/api/desk/action/")) {
+            return routeDeskAction(output, path, method, body);
+        }
+        if (path.startsWith("/api/sms") || path.startsWith("/api/calls")) {
+            boolean sms = path.startsWith("/api/sms");
+            if (!featureOn(output, sms ? DeskStore.FEATURE_MESSAGES : DeskStore.FEATURE_CALLS)) return true;
+            return routeTelephony(output, target, path, method, body, sms);
+        }
+        if (path.equals("/api/camera/stream")) {
+            if (!method.equals("GET")) { jsonError(output, 405, "GET only."); return true; }
+            if (!featureOn(output, DeskStore.FEATURE_CAMERA)) return true;
+            streamCamera(socket, output);
+            return true;
+        }
+        if (path.equals("/api/media")) {
+            if (!featureOn(output, DeskStore.FEATURE_MEDIA)) return true;
+            if (method.equals("GET")) {
+                jsonOut(output, 200, MediaSessionControl.snapshot(context).toString());
+            } else if (method.equals("POST")) {
+                JSONObject request = parseBody(body);
+                boolean ok = MediaSessionControl.control(context, request.optString("action", ""));
+                jsonOut(output, ok ? 200 : 400, new JSONObject()
+                        .put("ok", ok).put("session", MediaSessionControl.snapshot(context)).toString());
+            } else {
+                jsonError(output, 405, "GET or POST only.");
+            }
+            return true;
+        }
+        if (path.equals("/api/notification/dismiss") || path.equals("/api/notification/reply")) {
+            if (!method.equals("POST")) { jsonError(output, 405, "POST only."); return true; }
+            if (!featureOn(output, DeskStore.FEATURE_NOTIFICATIONS)) return true;
+            JSONObject request = parseBody(body);
+            String key = request.optString("key", "");
+            String pkg = request.optString("package", "");
+            int id = request.optInt("id", 0);
+            String tag = request.optString("tag", "");
+            boolean ok = path.endsWith("dismiss")
+                    ? PocketBridgeNotificationListener.dismiss(key, pkg, id, tag)
+                    : PocketBridgeNotificationListener.reply(key, pkg, id, tag, request.optString("text", ""));
+            if (ok) {
+                jsonOut(output, 200, "{\"ok\":true}");
+            } else {
+                jsonError(output, 404,
+                        "That notification is no longer on the phone (or reply is unavailable).");
+            }
+            return true;
+        }
+        if (path.equals("/api/notifications/rules")) {
+            if (method.equals("GET")) {
+                org.json.JSONArray muted = new org.json.JSONArray();
+                for (String pkg : DeskStore.mutedPackages(context)) muted.put(pkg);
+                jsonOut(output, 200, new JSONObject().put("muted", muted).toString());
+                return true;
+            }
+            if (!method.equals("POST")) { jsonError(output, 405, "GET or POST only."); return true; }
+            JSONObject request = parseBody(body);
+            String pkg = request.optString("package", "");
+            if (pkg.isEmpty()) { jsonError(output, 400, "A package name is required."); return true; }
+            DeskStore.setMuted(context, pkg, request.optBoolean("muted", false));
+            jsonOut(output, 200, "{\"ok\":true}");
+            return true;
+        }
+        return false;
+    }
+
+    private boolean routeDeskAction(OutputStream output, String path, String method, byte[] body) throws Exception {
+        switch (path) {
+            case "/api/desk/action/notify": {
+                if (!featureOn(output, DeskStore.FEATURE_NOTIFICATIONS)) return true;
+                if (!method.equals("POST")) { jsonError(output, 405, "POST only."); return true; }
+                JSONObject request = parseBody(body);
+                String title = request.optString("title", "PocketBridge");
+                String text = request.optString("text", "");
+                if (title.trim().isEmpty() && text.trim().isEmpty()) {
+                    jsonError(output, 400, "Nothing to show.");
+                    return true;
+                }
+                DeskActions.postNotification(context, title, text);
+                jsonOut(output, 200, "{\"ok\":true}");
+                return true;
+            }
+            case "/api/desk/action/ring": {
+                if (!method.equals("POST")) { jsonError(output, 405, "POST only."); return true; }
+                boolean ok = DeskActions.ring(context);
+                jsonOut(output, ok ? 200 : 500, new JSONObject().put("ok", ok).toString());
+                return true;
+            }
+            case "/api/desk/action/stop-ring": {
+                if (!method.equals("POST")) { jsonError(output, 405, "POST only."); return true; }
+                DeskActions.stopRing();
+                jsonOut(output, 200, "{\"ok\":true}");
+                return true;
+            }
+            case "/api/desk/action/torch": {
+                if (!method.equals("POST")) { jsonError(output, 405, "POST only."); return true; }
+                boolean on = parseBody(body).optBoolean("on", false);
+                boolean ok = DeskActions.setTorch(context, on);
+                jsonOut(output, ok ? 200 : 500, new JSONObject().put("ok", ok).put("on", on).toString());
+                return true;
+            }
+            case "/api/desk/action/volume": {
+                if (!method.equals("POST")) { jsonError(output, 405, "POST only."); return true; }
+                JSONObject request = parseBody(body);
+                int percent = request.has("percent") ? request.optInt("percent", -1) : -1;
+                int level = percent < 0 ? DeskActions.volumePercent(context)
+                        : DeskActions.setVolumePercent(context, percent);
+                jsonOut(output, 200, new JSONObject().put("ok", true).put("percent", level).toString());
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
+    private boolean routeTelephony(OutputStream output, Uri target, String path, String method,
+                                   byte[] body, boolean sms) throws Exception {
+        if (sms) {
+            if (path.equals("/api/sms/threads")) {
+                if (!method.equals("GET")) { jsonError(output, 405, "GET only."); return true; }
+                try {
+                    jsonOut(output, 200, new JSONObject().put("threads", PhoneTelephony.threads(context)).toString());
+                } catch (SecurityException denied) {
+                    jsonError(output, 403, "SMS access is not granted on the phone yet — allow it in PocketBridge (Overview).");
+                }
+                return true;
+            }
+            if (path.equals("/api/sms/messages")) {
+                if (!method.equals("GET")) { jsonError(output, 405, "GET only."); return true; }
+                String threadText = target.getQueryParameter("thread");
+                long threadId;
+                try {
+                    threadId = Long.parseLong(threadText == null ? "" : threadText.trim());
+                } catch (Exception invalid) {
+                    jsonError(output, 400, "A numeric thread id is required.");
+                    return true;
+                }
+                try {
+                    jsonOut(output, 200, new JSONObject()
+                            .put("messages", PhoneTelephony.threadMessages(context, threadId, 200)).toString());
+                } catch (SecurityException denied) {
+                    jsonError(output, 403, "SMS access is not granted on the phone yet — allow it in PocketBridge (Overview).");
+                }
+                return true;
+            }
+            if (path.equals("/api/sms/send")) {
+                if (!method.equals("POST")) { jsonError(output, 405, "POST only."); return true; }
+                JSONObject request = parseBody(body);
+                String to = request.optString("to", "");
+                String text = request.optString("text", "");
+                if (to.trim().isEmpty() || text.trim().isEmpty()) {
+                    jsonError(output, 400, "A number and a message are required.");
+                    return true;
+                }
+                try {
+                    PhoneTelephony.sendSms(context, to, text);
+                    jsonOut(output, 200, "{\"ok\":true}");
+                } catch (SecurityException denied) {
+                    jsonError(output, 403, "SMS access is not granted on the phone yet — allow it in PocketBridge (Overview).");
+                } catch (Exception failed) {
+                    jsonError(output, 500, failed.getMessage() == null ? "Sending failed." : failed.getMessage());
+                }
+                return true;
+            }
+            return false;
+        }
+        if (path.equals("/api/calls")) {
+            if (!method.equals("GET")) { jsonError(output, 405, "GET only."); return true; }
+            try {
+                jsonOut(output, 200, new JSONObject()
+                        .put("calls", PhoneTelephony.calls(context, 100))
+                        .put("battery", DeskActions.batteryJson(context))
+                        .put("storageFree", DeskActions.storageFreeBytes(context)).toString());
+            } catch (SecurityException denied) {
+                jsonError(output, 403, "Call log access is not granted on the phone yet — allow it in PocketBridge (Overview).");
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /** Resolves a shared-folder path, writing the right error and returning null on trouble. */
+    private DocumentFile resolveShared(OutputStream output, String sub) throws Exception {
+        if (PhoneFolder.cleanSegments(sub) == null) {
+            jsonError(output, 400, "That path is not valid inside the shared folder.");
+            return null;
+        }
+        if (PhoneFolder.root(context) == null) {
+            jsonError(output, 409, "No shared folder is picked on the phone yet — pick one in PocketBridge (Files).");
+            return null;
+        }
+        DocumentFile file = PhoneFolder.resolve(context, sub);
+        if (file == null) {
+            jsonError(output, 404, "That was not found in the shared folder.");
+        }
+        return file;
+    }
+
+    private void sendListing(OutputStream output, String sub) throws Exception {
+        jsonOut(output, 200, new JSONObject()
+                .put("path", sub == null ? "" : sub)
+                .put("sharedFolder", DeskStore.sharedFolderName(context))
+                .put("entries", PhoneFolder.list(context, sub == null ? "" : sub)).toString());
+    }
+
+    private boolean routePhoneFiles(Socket socket, BufferedInputStream input, Uri target, String path,
+                                    String method, Map<String, String> headers, byte[] body,
+                                    long declaredLength) throws Exception {
+        OutputStream output = output;
+        if (path.equals("/api/files/status")) {
+            if (!method.equals("GET")) { jsonError(output, 405, "GET only."); return true; }
+            jsonOut(output, 200, new JSONObject()
+                    .put("sharedFolder", DeskStore.sharedFolderName(context))
+                    .put("sharedFolderSet", PhoneFolder.root(context) != null)
+                    .put("storageFree", DeskActions.storageFreeBytes(context))
+                    .put("battery", DeskActions.batteryJson(context)).toString());
+            return true;
+        }
+        if (path.equals("/api/files/list")) {
+            if (!method.equals("GET")) { jsonError(output, 405, "GET only."); return true; }
+            String sub = target.getQueryParameter("path");
+            if (sub == null) sub = "";
+            if (PhoneFolder.root(context) == null) {
+                jsonError(output, 409, "No shared folder is picked on the phone yet — pick one in PocketBridge (Files).");
+                return true;
+            }
+            try {
+                sendListing(output, sub);
+            } catch (IllegalArgumentException bad) {
+                jsonError(output, 400, bad.getMessage());
+            } catch (IOException missing) {
+                jsonError(output, 404, "That folder was not found in the shared folder.");
+            }
+            return true;
+        }
+        if (path.equals("/api/files/download")) {
+            if (!method.equals("GET") && !method.equals("HEAD")) { jsonError(output, 405, "GET only."); return true; }
+            String sub = target.getQueryParameter("path");
+            if (sub == null || sub.isEmpty()) { jsonError(output, 400, "A file path is required."); return true; }
+            DocumentFile file = resolveShared(output, sub);
+            if (file == null) return true;
+            if (!file.isFile()) { jsonError(output, 400, "That is a folder, not a file."); return true; }
+            streamSharedFile(output, method, headers, file);
+            return true;
+        }
+        if (path.equals("/api/files/mkdir")) {
+            if (!method.equals("POST")) { jsonError(output, 405, "POST only."); return true; }
+            String sub = parseBody(body).optString("path", "");
+            String name = PhoneFolder.safeName(lastSegment(sub));
+            if (name == null) { jsonError(output, 400, "A folder name is required."); return true; }
+            String parentSub = parentOf(sub);
+            DocumentFile parent = resolveShared(output, parentSub);
+            if (parent == null) return true;
+            try {
+                PhoneFolder.findOrCreateFolder(parent, name);
+                sendListing(output, parentSub);
+            } catch (IllegalArgumentException bad) {
+                jsonError(output, 400, bad.getMessage());
+            } catch (IOException failed) {
+                jsonError(output, 500, "Could not create that folder.");
+            }
+            return true;
+        }
+        if (path.equals("/api/files/rename")) {
+            if (!method.equals("POST")) { jsonError(output, 405, "POST only."); return true; }
+            JSONObject request = parseBody(body);
+            String sub = request.optString("path", "");
+            String name = PhoneFolder.safeName(request.optString("name", ""));
+            if (sub.isEmpty() || name == null) { jsonError(output, 400, "A path and a new plain name are required."); return true; }
+            DocumentFile file = resolveShared(output, sub);
+            if (file == null) return true;
+            boolean renamed;
+            try {
+                renamed = file.renameTo(name);
+            } catch (Exception failed) {
+                renamed = false;
+            }
+            if (!renamed) { jsonError(output, 500, "The phone's storage would not rename that."); return true; }
+            try {
+                sendListing(output, parentOf(sub));
+            } catch (Exception listed) {
+                jsonOut(output, 200, "{\"ok\":true}");
+            }
+            return true;
+        }
+        if (path.equals("/api/files/delete")) {
+            if (!method.equals("POST")) { jsonError(output, 405, "POST only."); return true; }
+            String sub = parseBody(body).optString("path", "");
+            if (sub.isEmpty()) { jsonError(output, 400, "A path is required."); return true; }
+            DocumentFile file = resolveShared(output, sub);
+            if (file == null) return true;
+            boolean deleted;
+            try {
+                deleted = file.delete();
+            } catch (Exception failed) {
+                deleted = false;
+            }
+            if (!deleted) { jsonError(output, 500, "The phone's storage would not delete that."); return true; }
+            try {
+                sendListing(output, parentOf(sub));
+            } catch (Exception listed) {
+                jsonOut(output, 200, "{\"ok\":true}");
+            }
+            return true;
+        }
+        if (path.equals("/api/files/upload")) {
+            if (!method.equals("POST")) { jsonError(output, 405, "POST only."); return true; }
+            handleSharedUpload(output, input, target, declaredLength);
+            return true;
+        }
+        return false;
+    }
+
+    /** Laptop → shared folder upload: raw body, optional resume offset. */
+    private void handleSharedUpload(OutputStream output, BufferedInputStream input, Uri target,
+                                    long declaredLength) throws Exception {
+        if (!uploadAllowed(declaredLength)) {
+            jsonError(output, 413, "Upload must include a valid, non-empty file size.");
+            return;
+        }
+        String name = PhoneFolder.safeName(target.getQueryParameter("name"));
+        if (name == null) { jsonError(output, 400, "A file name is required."); return; }
+        String dest = target.getQueryParameter("dest");
+        if (dest == null) dest = "";
+        long offset = 0;
+        try {
+            String offsetText = target.getQueryParameter("offset");
+            if (offsetText != null && !offsetText.trim().isEmpty()) {
+                offset = Math.max(0, Long.parseLong(offsetText.trim()));
+            }
+        } catch (Exception invalid) {
+            jsonError(output, 400, "Invalid resume offset.");
+            return;
+        }
+        DocumentFile folder = resolveShared(output, dest);
+        if (folder == null) return;
+        if (!folder.isDirectory()) { jsonError(output, 400, "The destination is not a folder."); return; }
+        DocumentFile created;
+        try {
+            created = offset > 0 ? folder.findFile(name) : null;
+            if (created != null && created.isDirectory()) created = null;
+            if (created == null && offset == 0) created = PhoneFolder.findOrCreateFile(context, folder, name);
+            if (created == null) {
+                jsonError(output, 409, "Resume offset given but the file is not there yet — upload it from the start.");
+                return;
+            }
+        } catch (IllegalArgumentException bad) {
+            jsonError(output, 400, bad.getMessage());
+            return;
+        } catch (IOException failed) {
+            jsonError(output, 500, "Could not create the file in the shared folder.");
+            return;
+        }
+        long received = 0;
+        try (OutputStream stored = PhoneFolder.openWrite(context, created, offset > 0)) {
+            byte[] buffer = new byte[256 * 1024];
+            while (received < declaredLength) {
+                int read = input.read(buffer, 0, (int) Math.min(buffer.length, declaredLength - received));
+                if (read < 0) throw new IOException("The upload ended early.");
+                stored.write(buffer, 0, read);
+                received += read;
+            }
+        } catch (Exception failed) {
+            try { if (offset == 0) created.delete(); } catch (Exception ignored) { }
+            jsonError(output, 400, "The upload did not finish writing.");
+            return;
+        }
+        long total = offset + received;
+        rememberTransfer(name, "upload", total, true);
+        jsonOut(output, 200, new JSONObject()
+                .put("ok", true).put("name", name).put("size", total).put("received", received).toString());
+    }
+
+    /** Streams one shared-folder file with byte-range support (resume-friendly downloads). */
+    private void streamSharedFile(OutputStream output, String method, Map<String, String> headers,
+                                  DocumentFile file) throws Exception {
+        long total = PhoneFolder.length(context, file);
+        ByteRange range = ByteRange.parse(headers.get("range"), total);
+        if (range.unsatisfiable) {
+            writeHead(output, 416, "text/plain", 0, "Content-Range: bytes */" + total + "\r\n", null);
+            output.flush();
+            return;
+        }
+        long length = total == 0 ? 0 : range.end - range.start + 1;
+        String name = file.getName() == null ? "file" : file.getName();
+        String safeName = name.replace("\"", "_").replace("\r", "_").replace("\n", "_");
+        String extra = "Accept-Ranges: bytes\r\nCache-Control: private, max-age=300\r\n"
+                + "Content-Disposition: attachment; filename=\"" + safeName + "\"\r\n";
+        if (range.partial) {
+            extra += "Content-Range: bytes " + range.start + "-" + range.end + "/" + total + "\r\n";
+        }
+        writeHead(output, range.partial ? 206 : 200, MediaTypeClassifier.mimeType(name, null), length, extra, null);
+        output.flush();
+        if (!method.equals("HEAD") && length > 0) {
+            try (InputStream stream = PhoneFolder.openRead(context, file)) {
+                PhoneFolder.copyRange(stream, output, range.start, length);
+                output.flush();
+            } catch (IOException ignored) {
+                // Client went away mid-download; nothing to salvage.
+            }
+        }
+        if (!method.equals("HEAD")) rememberTransfer(name, "download", total, true);
+    }
+
+    /** MJPEG of the phone camera while the Camera feature is on. */
+    private void streamCamera(Socket socket, OutputStream output) throws Exception {
+        CameraStreamer streamer = cameraStreamer();
+        if (!streamer.isRunning()) streamer.start(context);
+        boolean ready;
+        try {
+            ready = streamer.awaitRunning(3000);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            ready = false;
+        }
+        if (!ready) {
+            jsonError(output, 503, "The phone camera could not start — grant the camera permission in PocketBridge (Overview) and try again.");
+            return;
+        }
+        writeHead(output, 200, "multipart/x-mixed-replace; boundary=pocketbridge-frame", -1,
+                "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n", null);
+        output.flush();
+        long lastSequence = streamer.sequence();
+        byte[] lastBytes = streamer.latest();
+        if (lastBytes != null) writeMjpegFrame(output, lastBytes);
+        while (running.get() && !socket.isClosed()
+                && DeskStore.featureEnabled(context, DeskStore.FEATURE_CAMERA)) {
+            byte[] next;
+            try {
+                next = streamer.awaitFrame(lastSequence, 1500);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            if (next != null) {
+                lastSequence = streamer.sequence();
+                lastBytes = next;
+                try {
+                    writeMjpegFrame(output, next);
+                } catch (IOException gone) {
+                    break;
+                }
+            }
+        }
+    }
+
+    private synchronized CameraStreamer cameraStreamer() {
+        if (cameraStreamer == null) cameraStreamer = new CameraStreamer();
+        return cameraStreamer;
     }
 }

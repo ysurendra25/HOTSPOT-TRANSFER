@@ -118,6 +118,10 @@ func newMux() *http.ServeMux {
 	mux.Handle("/qr.png", protect(http.HandlerFunc(qrImageHandler)))
 	mux.Handle("/power", protect(http.HandlerFunc(powerHandler)))
 	mux.Handle("/clipboard", protect(http.HandlerFunc(clipboardHandler)))
+	mux.Handle("/clipboard-image", protect(http.HandlerFunc(clipboardImageHandler)))
+	mux.Handle("/clipboard-image/data", protect(http.HandlerFunc(clipboardImageDataHandler)))
+	mux.Handle("/notify", protect(http.HandlerFunc(notifyHandler)))
+	mux.Handle("/notifications/pending", protect(http.HandlerFunc(pendingNotificationsHandler)))
 	mux.Handle("/open-vlc", protect(http.HandlerFunc(openVLCHandler)))
 	mux.Handle("/open-with", protect(http.HandlerFunc(openWithHandler)))
 	mux.Handle("/open-player", protect(http.HandlerFunc(openPlayerHandler)))
@@ -125,7 +129,7 @@ func newMux() *http.ServeMux {
 }
 
 // helperVersion is reported by /ping so the phone can show which helper answered.
-const helperVersion = "0.7.0.0"
+const helperVersion = "0.8.0.0"
 
 // pingHandler is the cheap reachability check the phone uses to find the
 // helper and to tell "wrong link" from "laptop asleep". It touches no disk and
@@ -296,7 +300,7 @@ func wantsHTML(r *http.Request) bool {
 		return false
 	}
 	switch r.URL.Path {
-	case "/input", "/screen", "/settings", "/ws", "/h264", "/jpeg", "/ping", "/files", "/power", "/clipboard":
+	case "/input", "/screen", "/settings", "/ws", "/h264", "/jpeg", "/ping", "/files", "/power", "/clipboard", "/clipboard-image", "/clipboard-image/data", "/notify", "/notifications/pending":
 		return false
 	}
 	return strings.Contains(r.Header.Get("Accept"), "text/html")

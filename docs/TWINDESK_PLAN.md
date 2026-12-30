@@ -179,7 +179,14 @@ mDNS packet builder/parser, and real-HTTP tests for the new routes including
 "switch off Clipboard → `/api/clipboard` refused"; Go tests for the clipboard
 hub; `tools/check-web-page.py` green; GitHub Actions Android + Windows builds.
 
-### Phase 2 — files parity
+### Phase 2 — files parity — shipped in 0.8.0.0
+
+Implemented: SAF shared-folder picker + browser (list/download with ranges/
+rename/delete/mkdir), raw-body upload with resume `offset`, drop-file upload
+onto the Desk page, unified transfer list (`/api/transfers`, `DeskStore`
+records), Quick Settings tiles (`ShareTileService`, `RingTileService`).
+Pause is API-level only (resume offset); there is no pause button — uploads
+are one fetch each, so chunked pause/resume UI remains future work.
 
 - Phone Files browse from the browser: folders under a user-picked shared
   folder (SAF) with rename/delete/mkdir/upload, not just the media library;
@@ -190,7 +197,17 @@ hub; `tools/check-web-page.py` green; GitHub Actions Android + Windows builds.
   there) + "open laptop folder" shortcut; Quick Settings tiles
   (Send clipboard, Toggle sharing).
 
-### Phase 3 — phone identity on the PC
+### Phase 3 — phone identity on the PC — shipped in 0.8.0.0 (minus call control & audio routing)
+
+Implemented: notification reply/dismiss + per-app mute rules + OTP
+auto-copy to the shared clipboard and the helper; SMS threads/messages/send
+behind permission + switch; call log + battery/storage status; camera2
+720p MJPEG webcam (`/api/camera/stream`); media-session snapshot + transport
+control; clipboard pictures (`/clipboard-image` hub on the helper, phone
+provider + paste); PC→phone notify queue (`/notify`,
+`/notifications/pending`); phone actions (ring/torch/volume/notify).
+Not implemented (Android limits, see §Phase 4): answering/declining calls
+(default-dialer only on modern Android), phone mic/sound routing.
 
 - Notifications: reply/dismiss actions back to the phone; per-app rules.
 - SMS read/reply and calls (answer/decline) from the browser page, behind
