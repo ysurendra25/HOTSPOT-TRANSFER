@@ -7,6 +7,8 @@ import (
 	"time"
 	"unicode/utf16"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // Real Windows clipboard sync through user32/kernel32, called through
@@ -24,10 +26,8 @@ var (
 	procSetClipboardData       = clipUser32.NewProc("SetClipboardData")
 	procGetClipboardData       = clipUser32.NewProc("GetClipboardData")
 	procIsClipboardFormatAvail = clipUser32.NewProc("IsClipboardFormatAvailable")
-	procGlobalAlloc            = clipKernel32.NewProc("GlobalAlloc")
-	procGlobalLock             = clipKernel32.NewProc("GlobalLock")
-	procGlobalUnlock           = clipKernel32.NewProc("GlobalUnlock")
-	procGlobalFree             = clipKernel32.NewProc("GlobalFree")
+	procGlobalAlloc = clipKernel32.NewProc("GlobalAlloc")
+	procGlobalFree  = clipKernel32.NewProc("GlobalFree")
 )
 
 const (
@@ -52,9 +52,6 @@ func setNativeClipboardText(text string) {
 	_ = writeNativeClipboardText(text)
 }
 
-//go:nocheckptr
-// The HGLOBAL pointer comes from GlobalLock as a uintptr; vet's unsafeptr
-// cannot see that, so these conversions carry the directive x/sys uses.
 func readNativeClipboardText() (string, bool) {
 	available, _, _ := procIsClipboardFormatAvail.Call(uintptr(cfUnicodeText))
 	if available == 0 {
@@ -69,30 +66,22 @@ func readNativeClipboardText() (string, bool) {
 	if handle == 0 {
 		return "", false
 	}
-	ptr, _, _ := procGlobalLock.Call(handle)
-	if ptr == 0 {
+	// GlobalLock returns a typed unsafe.Pointer, so no uintptr-to-pointer
+	// conversion (which vet's unsafeptr pass rejects) is needed here.
+	ptr, err := windows.GlobalLock(windows.Handle(handle))
+	if err != nil || ptr == nil {
 		return "", false
 	}
-	defer func() { _, _, _ = procGlobalUnlock.Call(handle) }()
-	// Walk the UTF-16 string until its NUL terminator.
-	base := unsafe.Pointer(ptr)
-	var units []uint16
-	for i := 0; ; i++ {
-		unit := *(*uint16)(unsafe.Add(base, uintptr(i*2)))
-		if unit == 0 {
-			break
-		}
-		units = append(units, unit)
-		if len(units) > maxClipboardChars*2 {
-			break
-		}
+	defer func() { _ = windows.GlobalUnlock(windows.Handle(handle)) }()
+	// Scan the locked block as UTF-16 words up to the NUL terminator.
+	words := unsafe.Slice((*uint16)(ptr), maxClipboardChars*2+1)
+	n := 0
+	for n < len(words) && words[n] != 0 {
+		n++
 	}
-	return string(utf16.Decode(units)), true
+	return string(utf16.Decode(words[:n])), true
 }
 
-//go:nocheckptr
-// The HGLOBAL pointer comes from GlobalLock as a uintptr; vet's unsafeptr
-// cannot see that, so these conversions carry the directive x/sys uses.
 func writeNativeClipboardText(text string) bool {
 	opened, _, _ := procOpenClipboard.Call(0)
 	if opened == 0 {
@@ -108,15 +97,15 @@ func writeNativeClipboardText(text string) bool {
 	if handle == 0 {
 		return false
 	}
-	ptr, _, _ := procGlobalLock.Call(handle)
-	if ptr == 0 {
+	ptr, err := windows.GlobalLock(windows.Handle(handle))
+	if err != nil || ptr == nil {
 		_, _, _ = procGlobalFree.Call(handle)
 		return false
 	}
-	dest := unsafe.Slice((*uint16)(unsafe.Pointer(ptr)), len(units)+1)
+	dest := unsafe.Slice((*uint16)(ptr), len(units)+1)
 	copy(dest, units)
 	dest[len(units)] = 0
-	_, _, _ = procGlobalUnlock.Call(handle)
+	_ = windows.GlobalUnlock(windows.Handle(handle))
 	// After a successful SetClipboardData the system owns the handle.
 	set, _, _ := procSetClipboardData.Call(uintptr(cfUnicodeText), handle)
 	if set == 0 {
