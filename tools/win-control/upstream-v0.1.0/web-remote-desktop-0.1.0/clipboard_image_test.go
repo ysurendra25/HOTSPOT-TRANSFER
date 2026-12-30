@@ -82,7 +82,7 @@ func TestClipboardImageHandlersRoundTrip(t *testing.T) {
 	}
 
 	// Non-PNG bodies are refused.
-	res = serve(t, "POST", "/clipboard-image?t="+testToken, "", strings.NewReader("not a png"))
+	res = serve(t, "POST", "/clipboard-image?t="+testToken, "not a png", nil)
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("non-png POST: %d", res.Code)
 	}
