@@ -249,7 +249,4 @@ final class DeskStore {
         }
     }
 
-    static String unusedLocaleGuard() {
-        return Locale.ROOT.toString();
-    }
 }

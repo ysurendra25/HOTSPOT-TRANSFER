@@ -26,10 +26,12 @@ public final class PocketBridgeNotificationListener extends NotificationListener
         if ((notification.flags & Notification.FLAG_ONGOING_EVENT) != 0
                 && (notification.flags & Notification.FLAG_FOREGROUND_SERVICE) != 0) return;
         Bundle extras = notification.extras;
-        String title = extras == null ? "" : extras.getString(Notification.EXTRA_TITLE, "");
-        String text = extras == null ? "" : extras.getString(Notification.EXTRA_BIG_TEXT, "");
-        if (text == null || text.isEmpty()) {
-            text = extras == null ? "" : extras.getString(Notification.EXTRA_TEXT, "");
+        // Notification titles/text arrive as CharSequences, not Strings:
+        // Bundle.getString returns null for them, which would lose every title.
+        String title = charSequenceText(extras, Notification.EXTRA_TITLE);
+        String text = charSequenceText(extras, Notification.EXTRA_BIG_TEXT);
+        if (text.isEmpty()) {
+            text = charSequenceText(extras, Notification.EXTRA_TEXT);
         }
         DeskStore.addNotification(this, title, text, packageName);
     }

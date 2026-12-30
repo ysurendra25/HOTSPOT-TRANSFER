@@ -1298,7 +1298,7 @@ public final class MainActivity extends Activity {
             }
             clipboard.addPrimaryClipChangedListener(clipboardListener);
             clipboardListenerRegistered = true;
-        } catch (Throwable ignored) { }
+        } catch (Exception ignored) { }
     }
 
     private void unregisterClipboardListener() {
