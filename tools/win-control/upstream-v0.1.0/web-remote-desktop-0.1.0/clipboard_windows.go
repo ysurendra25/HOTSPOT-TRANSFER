@@ -7,8 +7,6 @@ import (
 	"time"
 	"unicode/utf16"
 	"unsafe"
-
-	"golang.org/x/sys/windows"
 )
 
 // Real Windows clipboard sync through user32/kernel32, called through
@@ -20,14 +18,19 @@ import (
 var (
 	clipUser32                 = syscall.NewLazyDLL("user32.dll")
 	clipKernel32               = syscall.NewLazyDLL("kernel32.dll")
+	clipNtdll                  = syscall.NewLazyDLL("ntdll.dll")
 	procOpenClipboard          = clipUser32.NewProc("OpenClipboard")
 	procCloseClipboard         = clipUser32.NewProc("CloseClipboard")
 	procEmptyClipboard         = clipUser32.NewProc("EmptyClipboard")
 	procSetClipboardData       = clipUser32.NewProc("SetClipboardData")
 	procGetClipboardData       = clipUser32.NewProc("GetClipboardData")
 	procIsClipboardFormatAvail = clipUser32.NewProc("IsClipboardFormatAvailable")
-	procGlobalAlloc = clipKernel32.NewProc("GlobalAlloc")
-	procGlobalFree  = clipKernel32.NewProc("GlobalFree")
+	procGlobalAlloc  = clipKernel32.NewProc("GlobalAlloc")
+	procGlobalFree   = clipKernel32.NewProc("GlobalFree")
+	procGlobalLock   = clipKernel32.NewProc("GlobalLock")
+	procGlobalUnlock = clipKernel32.NewProc("GlobalUnlock")
+	procGlobalSize   = clipKernel32.NewProc("GlobalSize")
+	procRtlMoveMemory = clipNtdll.NewProc("RtlMoveMemory")
 )
 
 const (
@@ -66,15 +69,28 @@ func readNativeClipboardText() (string, bool) {
 	if handle == 0 {
 		return "", false
 	}
-	// GlobalLock returns a typed unsafe.Pointer, so no uintptr-to-pointer
-	// conversion (which vet's unsafeptr pass rejects) is needed here.
-	ptr, err := windows.GlobalLock(windows.Handle(handle))
-	if err != nil || ptr == nil {
+	ptr, _, _ := procGlobalLock.Call(handle)
+	if ptr == 0 {
 		return "", false
 	}
-	defer func() { _ = windows.GlobalUnlock(windows.Handle(handle)) }()
-	// Scan the locked block as UTF-16 words up to the NUL terminator.
-	words := unsafe.Slice((*uint16)(ptr), maxClipboardChars*2+1)
+	defer func() { _, _, _ = procGlobalUnlock.Call(handle) }()
+	// Copy the locked block into a Go buffer with RtlMoveMemory. The locked
+	// address travels as a plain uintptr argument, so no uintptr-to-pointer
+	// conversion (which vet's unsafeptr pass rejects) is needed anywhere.
+	size, _, _ := procGlobalSize.Call(handle)
+	maxBytes := uintptr((maxClipboardChars*2 + 1) * 2)
+	if size == 0 {
+		return "", false
+	}
+	if size > maxBytes {
+		size = maxBytes
+	}
+	size &^= 1
+	words := make([]uint16, int(size/2))
+	if len(words) == 0 {
+		return "", true
+	}
+	_, _, _ = procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&words[0])), ptr, size)
 	n := 0
 	for n < len(words) && words[n] != 0 {
 		n++
@@ -91,21 +107,21 @@ func writeNativeClipboardText(text string) bool {
 	if emptied, _, _ := procEmptyClipboard.Call(); emptied == 0 {
 		return false
 	}
-	units := utf16.Encode([]rune(text))
-	size := uintptr((len(units) + 1) * 2)
+	units := append(utf16.Encode([]rune(text)), 0)
+	size := uintptr(len(units) * 2)
 	handle, _, _ := procGlobalAlloc.Call(uintptr(gmemMoveable), size)
 	if handle == 0 {
 		return false
 	}
-	ptr, err := windows.GlobalLock(windows.Handle(handle))
-	if err != nil || ptr == nil {
+	ptr, _, _ := procGlobalLock.Call(handle)
+	if ptr == 0 {
 		_, _, _ = procGlobalFree.Call(handle)
 		return false
 	}
-	dest := unsafe.Slice((*uint16)(ptr), len(units)+1)
-	copy(dest, units)
-	dest[len(units)] = 0
-	_ = windows.GlobalUnlock(windows.Handle(handle))
+	// Copy from the Go slice into the locked block (see the read side for why
+	// the locked address stays a plain uintptr argument).
+	_, _, _ = procRtlMoveMemory.Call(ptr, uintptr(unsafe.Pointer(&units[0])), size)
+	_, _, _ = procGlobalUnlock.Call(handle)
 	// After a successful SetClipboardData the system owns the handle.
 	set, _, _ := procSetClipboardData.Call(uintptr(cfUnicodeText), handle)
 	if set == 0 {
