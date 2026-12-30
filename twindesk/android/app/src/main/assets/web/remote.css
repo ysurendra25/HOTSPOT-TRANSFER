@@ -1,0 +1,200 @@
+/* TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. */
+:root { color-scheme: dark; --bg: #0b0b0d; --card: #1c1c1e; --pad: #151517; --line: #2c2c2e; --text: #f5f5f7; --muted: #98989d; --accent: #0a84ff;
+  /* The screen's own edges (an iPhone's Dynamic Island and home bar, drawn under: the page is edge to edge) */
+  --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); }
+html, body {
+  margin: 0; width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font: 15px system-ui, sans-serif;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; overscroll-behavior: none;
+}
+button { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 0; touch-action: none; }
+button.down, button.on { background: var(--accent); border-color: var(--accent); }
+body:not(.pad):not(.air) .kbd-only, body:not(.pad) .pad-only, body:not(.gamepad) .game-only, body:not(.voice) .voice-only, body:not(.air) .air-only, body:not(.present) .present-only { display: none !important; }
+
+#top { position: fixed; top: 0; left: 0; right: 0; height: calc(48px + var(--st)); display: flex; align-items: center; gap: 8px; padding: var(--st) calc(10px + var(--sr)) 0 calc(14px + var(--sl)); box-sizing: border-box; background: var(--card); z-index: 2; }
+#name { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#top button { height: 34px; padding: 0 12px; font-size: 14px; }
+#b-close { width: 40px; padding: 0; }
+#note { position: fixed; top: calc(56px + var(--st)); left: 12px; right: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(255, 159, 10, 0.18); font-size: 13.5px; line-height: 1.4; z-index: 3; pointer-events: none; }
+/* Remote off on the computer: turned on from here (pair.sync, like every two-way switch). */
+#note-on { display: block; margin-top: 8px; height: 34px; padding: 0 14px; font-size: 14px; background: var(--accent); border-color: var(--accent); pointer-events: auto; }
+#note-on[hidden] { display: none; }
+
+/* ---- touchpad ---- */
+#pad-view { position: fixed; top: calc(48px + var(--st)); left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: 10px; padding: 10px calc(12px + var(--sr)) calc(14px + var(--sb)) calc(12px + var(--sl)); box-sizing: border-box; }
+#keys { flex: none; display: flex; gap: 6px; overflow-x: auto; touch-action: pan-x; scrollbar-width: none; }
+#keys::-webkit-scrollbar { display: none; }
+#keys button { flex: none; min-width: 46px; height: 40px; padding: 0 10px; font-size: 14px; }
+#pad { flex: 1; min-height: 120px; border-radius: 16px; background: var(--pad); border: 1px solid var(--line); display: grid; place-items: center; text-align: center; color: #55555a; font-size: 13px; line-height: 1.6; padding: 16px; }
+#clicks { flex: none; display: flex; gap: 10px; height: 64px; }
+#clicks button { flex: 1; font-size: 15px; }
+/* The soft keyboard types into this (off screen); what is typed goes to the computer as keys. */
+#kbd { position: fixed; left: -1000px; top: 0; width: 10px; height: 10px; opacity: 0; }
+
+/* ---- gamepad (held sideways): laid out like an Xbox controller; the triggers and bumpers big in the
+   top corners, where the index fingers (or the thumbs, reaching up) find them ---- */
+body.gamepad #top { left: 50%; right: auto; transform: translateX(-50%); width: 44vw; height: 40px; border-radius: 0 0 14px 14px; }
+body.gamepad #note { top: 96px; left: 28vw; right: 28vw; }
+body.voice #note { top: auto; bottom: 14px; background: #3a2a10; } /* under the keys, never over the words */
+#game { position: fixed; inset: 0; }
+.g { position: absolute; display: grid; place-items: center; font-weight: 600; }
+.shoulder { width: 26vw; font-size: 17px; letter-spacing: 0.04em; }
+.trigger { top: 0; height: 19vh; border-radius: 0 0 22px 22px; background: #232326; }
+.bumper { top: calc(19vh + 6px); height: 14vh; border-radius: 14px; }
+#g-lt, #g-lb { left: 0; }
+#g-rt, #g-rb { right: 0; }
+#g-lt { border-radius: 0 0 22px 8px; }
+#g-rt { border-radius: 0 0 8px 22px; }
+#g-lb { left: 6px; width: calc(26vw - 12px); }
+#g-rb { right: 6px; width: calc(26vw - 12px); }
+.small { width: 15vw; height: 11vh; font-size: 14px; border-radius: 6vh; }
+#g-back { top: calc(40px + 4vh); left: calc(50% - 15vw - 8px); }
+#g-start { top: calc(40px + 4vh); left: calc(50% + 8px); }
+#g-l3 { left: 2vw; bottom: 3vh; width: 11vw; }
+#g-r3 { right: 2vw; bottom: 3vh; width: 11vw; }
+.stick { position: absolute; width: 40vmin; height: 40vmin; border-radius: 50%; background: var(--pad); border: 1px solid var(--line); }
+#ls { left: 7vw; top: 37vh; }
+#rs { right: 27vw; bottom: 3vh; width: 36vmin; height: 36vmin; }
+.knob { position: absolute; left: 30%; top: 30%; width: 40%; height: 40%; border-radius: 50%; background: #3a3a3c; pointer-events: none; }
+.stick.active .knob { background: var(--accent); }
+#dpad, #abxy { position: absolute; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); gap: 5px; }
+#dpad { left: 27vw; bottom: 3vh; width: 36vmin; height: 36vmin; }
+#abxy { right: 6vw; top: 35vh; width: 42vmin; height: 42vmin; }
+#dpad .g, #abxy .g { position: static; }
+#dpad [data-id="up"] { grid-area: 1 / 2; }
+#dpad [data-id="left"] { grid-area: 2 / 1; }
+#dpad [data-id="right"] { grid-area: 2 / 3; }
+#dpad [data-id="down"] { grid-area: 3 / 2; }
+.face { border-radius: 50%; font-size: 20px; }
+.face.y { grid-area: 1 / 2; color: #ffd60a; }
+.face.x { grid-area: 2 / 1; color: #64d2ff; }
+.face.b { grid-area: 2 / 3; color: #ff6961; }
+.face.a { grid-area: 3 / 2; color: #30d158; }
+.face.down { color: #fff; }
+/* ---- as a DualShock (the PS button at the top): the D-pad above the left stick, both sticks low, the touchpad in the middle ---- */
+#touchpad { position: absolute; box-sizing: border-box; border-radius: 14px; background: var(--pad); border: 1px solid var(--line); touch-action: none; }
+#touchpad.down { border-color: var(--accent); background: #10243d; }
+body:not(.ps) .ps-only, #game .none { display: none !important; }
+body.ps #dpad { left: 4vw; bottom: auto; top: 36vh; width: 38vmin; height: 38vmin; }
+body.ps #abxy { right: 4vw; top: 36vh; width: 40vmin; height: 40vmin; }
+body.ps #ls { left: 27vw; top: auto; bottom: 3vh; width: 38vmin; height: 38vmin; }
+body.ps #rs { right: 27vw; bottom: 3vh; width: 38vmin; height: 38vmin; }
+body.ps #touchpad { left: 38vw; width: 24vw; top: calc(40px + 9vh); height: 30vh; }
+body.ps .small { width: 9.5vw; height: 9vh; font-size: 12.5px; }
+body.ps #g-back { left: 27vw; top: calc(40px + 9vh); }
+body.ps #g-start { left: auto; right: 27vw; top: calc(40px + 9vh); }
+body.ps #g-ps { left: calc(50% - 3.5vw); width: 7vw; bottom: 4vh; }
+body.ps #g-l3 { left: 13vw; } body.ps #g-r3 { right: 13vw; }
+body.ps #pad-note { top: 44px; font-size: 11.5px; }
+body.ps .face svg { width: 46%; height: 46%; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+body.ps .face.y { color: #4fd1b0; } body.ps .face.x { color: #e79bd0; } body.ps .face.b { color: #ff7a7a; } body.ps .face.a { color: #8fb4ff; }
+body.ps .face.down { color: #fff; }
+/* What the computer sees it as (a real controller), under the top bar. */
+#pad-note { position: fixed; top: calc(40px + 4vh + 11vh + 8px); left: 28vw; right: 28vw; text-align: center; font-size: 12.5px; line-height: 1.4; color: #8be9a8; pointer-events: none; }
+
+/* ---- over the computer's screen (the viewer's On-screen gamepad): see-through by --over, its bar under the
+   viewer's handle, and every place without a control the computer's touchpad ---- */
+html.over { color-scheme: normal; }
+html.over, html.over body { background: transparent; }
+html.over #game, html.over body.gamepad #top { opacity: var(--over, 0.5); }
+html.over body.editing #game { pointer-events: auto; }
+html.over #game { pointer-events: none; }
+html.over #game > * { pointer-events: auto; }
+html.over #pad-note { display: none !important; }
+html.over body.gamepad #top { top: 26px; width: auto; height: 28px; padding: 0; background: none; }
+html.over #name { display: none; }
+html.over #top button { height: 28px; font-size: 12.5px; }
+html.over body.gamepad #pad-view { display: block !important; inset: 0; padding: 0; }
+html.over body.bar-folded #top button:not(#b-bar) { display: none; }
+html.over #edit-top { top: 26px; border-radius: 14px; }
+html.over #edit-top > span { display: none; }
+#edit-over { display: flex; align-items: center; gap: 6px; }
+html:not(.over) #edit-over, html:not(.over) #b-bar { display: none; }
+#edit-over input { width: 110px; touch-action: manipulation; }
+body.edit-folded #edit-top > :not(#edit-fold) { display: none; }
+html.over #keys, html.over #clicks, html.over #pad > span { display: none; }
+html.over #pad { position: absolute; inset: 0; border: 0; border-radius: 0; background: transparent; }
+html.over body.hw:not(.editing) #game, html.over body.hw:not(.editing) #top { visibility: hidden; }
+
+/* ---- the gamepad's keys (Keys at the top): what each control presses when it isn't a real controller ---- */
+#map { position: fixed; inset: 0; z-index: 5; background: rgba(11, 11, 13, 0.97); display: flex; flex-direction: column; padding: 12px 16px; box-sizing: border-box; }
+#map[hidden] { display: none; }
+#map header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+#map header b { flex: 1; font-size: 16px; }
+#map header button { height: 34px; padding: 0 14px; }
+#map .hint { color: var(--muted); font-size: 12.5px; margin: 0 0 8px; }
+#map-list { flex: 1; overflow-y: auto; touch-action: pan-y; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 14px; align-content: start; }
+#map-list label { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+#map-list select { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; max-width: 130px; touch-action: manipulation; }
+
+/* ---- editing the gamepad's layout (Edit) ---- */
+.g.custom { border-radius: 50%; width: 15vmin; height: 15vmin; font-size: 15px; overflow: hidden; }
+body.editing #game [data-unit] { outline: 1.5px dashed rgba(255, 255, 255, 0.35); outline-offset: 3px; }
+body.editing #game [data-unit].sel { outline: 2px solid var(--accent); }
+body.editing #game [data-unit].off { opacity: 0.3; }
+body:not(.editing) #game [data-unit].off { display: none !important; }
+body.editing #top, body.editing #note, body.editing #pad-note { display: none !important; }
+#edit-top { position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--card); border-radius: 0 0 14px 14px; white-space: nowrap; }
+#edit-top span { color: var(--muted); font-size: 12.5px; margin-right: 4px; }
+#edit-top button, #edit-bar button { height: 32px; padding: 0 12px; font-size: 13.5px; touch-action: manipulation; }
+#edit-done { background: var(--accent); border-color: var(--accent); }
+#edit-top[hidden], #edit-bar[hidden] { display: none; }
+#edit-bar { position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; max-width: 96vw; overflow-x: auto; touch-action: pan-x; white-space: nowrap; font-size: 13.5px; }
+#edit-bar b { font-size: 14px; }
+#edit-bar label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+#edit-bar input[type=range] { width: 120px; touch-action: manipulation; }
+#edit-bar select, #edit-bar input:not([type]) { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; max-width: 120px; touch-action: manipulation; user-select: text; -webkit-user-select: text; }
+#edit-bar input:not([type]) { width: 80px; }
+#edit-bar [hidden] { display: none !important; }
+#edit-del { color: #ff6961; }
+
+/* ---- voice typing: a real box at the top (the keyboard comes up under it), the keys a box can't send ---- */
+body.voice { touch-action: auto; }
+#voice-view { position: fixed; top: calc(48px + var(--st)); left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: 12px; padding: 12px calc(14px + var(--sr)) calc(14px + var(--sb)) calc(14px + var(--sl)); box-sizing: border-box; overflow-y: auto; }
+#voice-card { flex: 1 1 auto; min-height: 140px; max-height: 46vh; display: flex; flex-direction: column; border-radius: 20px; background: var(--card); border: 1px solid var(--line); overflow: hidden; }
+#voice-card:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.22); }
+#voice { flex: 1; width: 100%; box-sizing: border-box; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font: 20px/1.45 system-ui, sans-serif; padding: 16px 18px 6px;
+  user-select: text; -webkit-user-select: text; touch-action: auto; }
+#voice::placeholder { color: #6c6c70; }
+#voice-status { display: flex; align-items: center; gap: 8px; padding: 8px 18px 12px; font-size: 12.5px; color: var(--muted); }
+#voice-dot { width: 8px; height: 8px; border-radius: 50%; background: #48484a; flex: none; transition: background-color 0.2s; }
+#voice-dot.live { background: #30d158; box-shadow: 0 0 0 4px rgba(48, 209, 88, 0.18); }
+#voice-dot.bad { background: #ff9f0a; }
+#voice-keys { flex: none; display: grid; grid-template-columns: 1fr 1.3fr 0.9fr 1.5fr; gap: 8px; }
+#voice-keys button { height: 50px; font-size: 15px; border-radius: 14px; touch-action: manipulation; }
+#voice-keys button.primary { background: var(--accent); border-color: var(--accent); font-weight: 600; }
+#voice-keys button:active { filter: brightness(1.25); }
+#voice-help { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+#v-clear { touch-action: manipulation; }
+
+/* ---- air mouse: a big area held while pointing, a scroll strip beside it, the clicks under it ---- */
+#air-view { position: fixed; top: calc(48px + var(--st)); left: 0; right: 0; bottom: 0; display: grid; grid-template: 1fr 72px / 1fr 64px; gap: 10px; padding: 10px calc(12px + var(--sr)) calc(14px + var(--sb)) calc(12px + var(--sl)); box-sizing: border-box; }
+#air { grid-area: 1 / 1; border-radius: 22px; background: var(--pad); border: 1px solid var(--line); display: grid; place-items: center; text-align: center; color: #6c6c70; font-size: 13.5px; line-height: 1.6; padding: 16px; transition: background-color 0.15s, border-color 0.15s; }
+#air b { color: var(--text); font-size: 17px; font-weight: 600; }
+#air.live { background: #10243d; border-color: var(--accent); }
+#air-wheel { grid-area: 1 / 2; border-radius: 22px; background: repeating-linear-gradient(180deg, var(--pad) 0 14px, #1d1d20 14px 16px); border: 1px solid var(--line); display: grid; place-items: center; color: #6c6c70; font-size: 12px; writing-mode: vertical-rl; }
+#air-wheel.live { border-color: var(--accent); }
+#air-clicks { grid-area: 2 / 1 / 3 / 3; display: flex; gap: 10px; }
+#air-clicks button { flex: 1; font-size: 15px; }
+@media (orientation: landscape) { #air-view { grid-template: 1fr 64px / 1fr 80px; } }
+
+/* ---- presentation remote: Next big under the thumb, Previous above it, the pointer at the bottom ---- */
+#present-view { position: fixed; top: calc(48px + var(--st)); left: 0; right: 0; bottom: 0; display: grid; gap: 10px; padding: 10px calc(12px + var(--sr)) calc(14px + var(--sb)) calc(12px + var(--sl)); box-sizing: border-box;
+  grid-template: "row row" 48px "timer timer" 64px "prev prev" 1fr "next next" 2fr "point point" 72px / 1fr 1fr; }
+#p-row { grid-area: row; display: flex; gap: 8px; }
+#p-row button { flex: 1; font-size: 14px; touch-action: manipulation; }
+#p-timer { grid-area: timer; background: transparent; border: 0; font: 600 40px/1 ui-rounded, system-ui, sans-serif; font-variant-numeric: tabular-nums; color: var(--text); }
+#p-timer.idle { color: #6c6c70; }
+#p-prev { grid-area: prev; font-size: 22px; font-weight: 600; border-radius: 22px; }
+#p-next { grid-area: next; font-size: 30px; font-weight: 700; border-radius: 26px; background: #14365e; border-color: #1f4f88; }
+#p-next.down { background: var(--accent); }
+#p-point { grid-area: point; font-size: 16px; font-weight: 600; border-radius: 22px; color: #ff6961; }
+#p-point.down { background: #ff3b30; border-color: #ff3b30; color: #fff; }
+@media (orientation: landscape) {
+  #present-view { grid-template: "row row row" 44px "prev timer next" 1fr "prev point next" 72px / 1fr 1fr 1.4fr; }
+}
+
+/* The browser asks before it gives the phone's motion (iPhone): asked from a tap, here. */
+#motion-ask { position: fixed; left: 16px; right: 16px; bottom: calc(96px + var(--sb)); z-index: 4; padding: 14px 16px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); text-align: center; }
+#motion-ask[hidden] { display: none; }
+#motion-ask p { margin: 0 0 10px; font-size: 13.5px; line-height: 1.45; color: var(--muted); }
+#motion-ask button { height: 40px; padding: 0 18px; background: var(--accent); border-color: var(--accent); touch-action: manipulation; }

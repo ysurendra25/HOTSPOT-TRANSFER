@@ -21,6 +21,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Desk features, all default-off for messages/calls/camera/media: -->
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <queries>
         <intent>
@@ -67,6 +75,38 @@
                 <action android:name="android.app.action.PROFILE_PROVISIONING_COMPLETE" />
             </intent-filter>
         </receiver>
+        <activity
+            android:name=".ShareToComputerActivity"
+            android:exported="true"
+            android:label="Send to computer"
+            android:theme="@style/AppTheme">
+            <intent-filter android:label="Send to PocketBridge">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+            <intent-filter android:label="Send to PocketBridge">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".PocketBridgeNotificationListener"
+            android:exported="false"
+            android:label="PocketBridge desk notifications"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
         <service
             android:name=".ShareSessionService"
             android:exported="false"
@@ -75,5 +115,33 @@
             android:name=".ScreenCaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <!-- Clipboard pictures: other apps (with a URI grant) may fetch the
+             last shared picture, e.g. to paste it. Read-only, no write path. -->
+        <provider
+            android:name=".ClipboardImageProvider"
+            android:authorities="com.pocketbridge.clipboardimage"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <!-- Quick Settings tiles: open the app to share; ring this phone. -->
+        <service
+            android:name=".ShareTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tab_desk"
+            android:label="PocketBridge share"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".RingTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tab_remote"
+            android:label="Ring phone"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

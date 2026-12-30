@@ -36,9 +36,9 @@ def main():
 
     # 1. Routes the page asks for must exist in the server.
     served = set()
-    for match in re.finditer(r'path\.equals\("(/[^"]+)"\)', server):
+    for match in re.finditer(r'(?:path|clean)\.equals\("(/[^"]+)"\)', server):
         served.add(match.group(1))
-    prefixes = [m.group(1) for m in re.finditer(r'path\.startsWith\("(/[^"]+)"\)', server)]
+    prefixes = [m.group(1) for m in re.finditer(r'(?:path|clean)\.startsWith\("(/[^"]+)"\)', server)]
 
     requested = set()
     for match in re.finditer(r"endpoint\('(/api/[^'?]+)", html):
@@ -82,6 +82,18 @@ def main():
         "chat downloads are initiated only by the recipient": "download.addEventListener('click', () => downloadChatAttachment(attachment));",
         "transfer immediately refreshes chat": "await refreshMessages();",
         "chat file picker": 'id="chatFile"',
+        "desk clipboard route": "endpoint('/api/clipboard')",
+        "desk shared-folder route": "endpoint('/api/files/list?path='",
+        "desk shared-folder upload route": "'/api/files/upload?dest='",
+        "desk sms route": "endpoint('/api/sms/threads')",
+        "desk calls route": "endpoint('/api/calls')",
+        "desk camera route": "endpoint('/api/camera/stream')",
+        "desk media route": "endpoint('/api/media')",
+        "desk transfers route": "endpoint('/api/transfers')",
+        "desk notification dismiss route": "'/api/notification/dismiss'",
+        "desk notification rules route": "'/api/notifications/rules'",
+        "desk notifications route": "endpoint('/api/notifications')",
+        "desk tab refreshes when opened": "if (name === 'desk') refreshDesk();",
         "music play control": 'id="musicPlayPause"',
         "music queue repeat control": 'id="musicRepeat"',
     }
@@ -97,6 +109,8 @@ def main():
     groups = re.search(r"const TAB_GROUPS = \{(.*?)\n  \};", html, re.S)
     if not groups or "files: ['inboxSection', 'inboxGrid', 'librarySection', 'kindTabs', 'grid', 'transferSection']" not in groups.group(1):
         problems += fail("video and file type filters must stay inside the Files tab")
+    if not groups or "desk: ['deskSection', 'deskCard']" not in groups.group(1):
+        problems += fail("the Desk tab must contain the clipboard and notifications cards")
     if not groups or "music: ['musicSection']" not in groups.group(1):
         problems += fail("the Music tab must show only the music player and song list")
     if "2560px / 12 fps" in html or "up to 1280px" in html:

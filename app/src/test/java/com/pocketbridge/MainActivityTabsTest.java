@@ -24,7 +24,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Builds the real phone screen and walks it, so the five-tab UI is executed at
+ * Builds the real phone screen and walks it, so the six-tab UI is executed at
  * least once before it ships. Robolectric cannot capture a screen, but it does
  * run the layout, the tab switching and the chat list for real.
  */
@@ -67,7 +67,7 @@ public class MainActivityTabsTest {
             for (int i = 0; i < group.getChildCount(); i++) {
                 if (group.getChildAt(i) instanceof ScrollView) candidates.add((ScrollView) group.getChildAt(i));
             }
-            if (candidates.size() == 5) { found.addAll(candidates); return; }
+            if (candidates.size() == 6) { found.addAll(candidates); return; }
         }
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
@@ -75,18 +75,18 @@ public class MainActivityTabsTest {
         }
     }
 
-    @Test public void theScreenBuildsWithFiveTabsAndOnlyTheFirstVisible() {
+    @Test public void theScreenBuildsWithSixTabsAndOnlyTheFirstVisible() {
         ActivityController<MainActivity> controller = launch();
         Activity activity = controller.get();
         View root = activity.findViewById(android.R.id.content);
 
-        List<Button> tabs = buttonsLabelled(root, "Connect", "Screen", "Library", "Chat", "Clone");
-        assertEquals("all five tabs should be on screen", 5, tabs.size());
+        List<Button> tabs = buttonsLabelled(root, "Overview", "Screen", "Files", "Remote", "Desk", "Clone");
+        assertEquals("all six tabs should be on screen", 6, tabs.size());
 
         List<ScrollView> panels = tabPanels(root);
-        assertEquals("five tab panels expected", 5, panels.size());
-        assertEquals("Connect is the starting tab", View.VISIBLE, panels.get(0).getVisibility());
-        for (int i = 1; i < 5; i++) {
+        assertEquals("six tab panels expected", 6, panels.size());
+        assertEquals("Overview is the starting tab", View.VISIBLE, panels.get(0).getVisibility());
+        for (int i = 1; i < 6; i++) {
             assertEquals("panel " + i + " starts hidden", View.GONE, panels.get(i).getVisibility());
         }
         controller.pause().stop().destroy();
@@ -96,16 +96,20 @@ public class MainActivityTabsTest {
         ActivityController<MainActivity> controller = launch();
         Activity activity = controller.get();
         View root = activity.findViewById(android.R.id.content);
-        List<Button> tabs = buttonsLabelled(root, "Connect", "Screen", "Library", "Chat", "Clone");
+        List<Button> tabs = buttonsLabelled(root, "Overview", "Screen", "Files", "Remote", "Desk", "Clone");
         List<ScrollView> panels = tabPanels(root);
 
-        tabs.get(2).performClick(); // Library
+        tabs.get(2).performClick(); // Files // Files
         assertEquals(View.GONE, panels.get(0).getVisibility());
         assertEquals(View.VISIBLE, panels.get(2).getVisibility());
 
-        tabs.get(3).performClick(); // Chat
+        tabs.get(3).performClick(); // Remote
         assertEquals(View.GONE, panels.get(2).getVisibility());
         assertEquals(View.VISIBLE, panels.get(3).getVisibility());
+
+        tabs.get(4).performClick(); // Desk (chat/drop lives there)
+        assertEquals(View.GONE, panels.get(3).getVisibility());
+        assertEquals(View.VISIBLE, panels.get(4).getVisibility());
         controller.pause().stop().destroy();
     }
 
@@ -117,8 +121,8 @@ public class MainActivityTabsTest {
         ChatStore.append(activity, "from the phone", "phone");
 
         View root = activity.findViewById(android.R.id.content);
-        List<Button> tabs = buttonsLabelled(root, "Connect", "Screen", "Library", "Chat", "Clone");
-        tabs.get(3).performClick(); // Chat refreshes the list
+        List<Button> tabs = buttonsLabelled(root, "Overview", "Screen", "Files", "Remote", "Desk", "Clone");
+        tabs.get(4).performClick(); // Desk refreshes the chat/drop list
 
         // The chat is read on a background thread and drawn back on the main
         // thread, so wait for both instead of expecting it synchronously.
@@ -163,12 +167,12 @@ public class MainActivityTabsTest {
         }
     }
 
-    @Test public void theLibraryTabExplainsAnEmptyLibraryInsteadOfCrashing() {
+    @Test public void theFilesTabExplainsAnEmptyLibraryInsteadOfCrashing() {
         ActivityController<MainActivity> controller = launch();
         Activity activity = controller.get();
         View root = activity.findViewById(android.R.id.content);
-        List<Button> tabs = buttonsLabelled(root, "Connect", "Screen", "Library", "Chat", "Clone");
-        tabs.get(2).performClick(); // Library refreshes from MediaStore, which is empty here
+        List<Button> tabs = buttonsLabelled(root, "Overview", "Screen", "Files", "Remote", "Desk", "Clone");
+        tabs.get(2).performClick(); // Files // Files refreshes from the helper, which is empty here
 
         List<String> texts = new ArrayList<>();
         collectText(root, texts);
@@ -176,12 +180,12 @@ public class MainActivityTabsTest {
         controller.pause().stop().destroy();
     }
 
-    @Test public void theLibraryTabHasTheLaptopSectionAndSearch() {
+    @Test public void theFilesTabHasTheLaptopSectionAndSearch() {
         ActivityController<MainActivity> controller = launch();
         Activity activity = controller.get();
         View root = activity.findViewById(android.R.id.content);
-        List<Button> tabs = buttonsLabelled(root, "Connect", "Screen", "Library", "Chat", "Clone");
-        tabs.get(2).performClick();
+        List<Button> tabs = buttonsLabelled(root, "Overview", "Screen", "Files", "Remote", "Desk", "Clone");
+        tabs.get(2).performClick(); // Files
 
         List<String> texts = new ArrayList<>();
         collectText(root, texts);
@@ -195,9 +199,9 @@ public class MainActivityTabsTest {
     @Test public void theCloneTabExplainsThatAndroidOwnsThePrivateProfile() {
         ActivityController<MainActivity> controller = launch();
         View root = controller.get().findViewById(android.R.id.content);
-        List<Button> tabs = buttonsLabelled(root, "Connect", "Screen", "Library", "Chat", "Clone");
-        assertEquals(5, tabs.size());
-        tabs.get(4).performClick();
+        List<Button> tabs = buttonsLabelled(root, "Overview", "Screen", "Files", "Remote", "Desk", "Clone");
+        assertEquals(6, tabs.size());
+        tabs.get(5).performClick();
         List<String> texts = new ArrayList<>();
         collectText(root, texts);
         assertTrue(texts.toString(), texts.toString().contains("Work profile"));

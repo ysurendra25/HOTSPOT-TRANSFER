@@ -25,10 +25,25 @@ jobs:
         run: python3 tools/check-web-page.py
 
       - name: Run unit tests
-        run: bash gradlew testDebugUnitTest --console=plain
+        run: |
+          bash gradlew testDebugUnitTest --console=plain 2>&1 | tee /tmp/gradle-tests.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            # One aggregated annotation (workflow-command annotations cap at 10/step).
+            msg=$(grep -E "error:|FAILED|AssertionError" /tmp/gradle-tests.log | head -n 40 | sed -e 's/%/%25/g' -e 's/\r//g' | awk '{printf "%s%%0A", $0}')
+            echo "::error::Unit tests failed:%0A${msg}"
+            exit "$status"
+          fi
 
       - name: Build the debug APK
-        run: bash gradlew assembleDebug --console=plain
+        run: |
+          bash gradlew assembleDebug --console=plain 2>&1 | tee /tmp/gradle-build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            msg=$(grep -E "error:|FAILED" /tmp/gradle-build.log | head -n 40 | sed -e 's/%/%25/g' -e 's/\r//g' | awk '{printf "%s%%0A", $0}')
+            echo "::error::APK build failed:%0A${msg}"
+            exit "$status"
+          fi
 
       - name: Keep the test report
         if: always()

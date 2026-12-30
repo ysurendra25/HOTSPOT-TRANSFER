@@ -246,6 +246,7 @@
   <button class="tab" type="button" data-tab="screen"><span class="tabicon">▣</span>Screen</button>
   <button class="tab" type="button" data-tab="files"><span class="tabicon">▤</span>Files</button>
   <button class="tab" type="button" data-tab="music"><span class="tabicon">♫</span>Music</button>
+  <button class="tab" type="button" data-tab="desk"><span class="tabicon">⧉</span>Desk</button>
   <button class="tab" type="button" data-tab="chat"><span class="tabicon">✉</span>Chat</button>
 </nav>
 
@@ -307,6 +308,89 @@
         <input id="chatFile" type="file" multiple hidden>
         <span id="chatFileStatus" role="status" aria-live="polite"></span>
         <button class="btn btn-dark" id="sendMessage" type="button">Send message</button>
+      </div>
+    </section>
+
+    <section class="library-head" id="deskSection"><div><span class="section-title">Desk</span><span class="count" id="deskStatus">Clipboard &amp; notifications with this phone</span></div><button class="btn btn-soft" id="deskRefresh" type="button">Refresh desk</button></section>
+    <section class="card" id="deskCard" style="padding:14px;gap:10px">
+      <div>
+        <strong>Shared clipboard</strong>
+        <textarea id="deskClipboard" rows="3" placeholder="Text copied on the phone or on this laptop appears here" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--line);border-radius:10px;font:inherit;margin-top:8px"></textarea>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <button class="btn" id="deskClipboardCopy" type="button">Copy on this laptop</button>
+          <button class="btn btn-soft" id="deskClipboardSend" type="button">Send to phone</button>
+        </div>
+        <span id="deskClipboardStatus" role="status" aria-live="polite"></span>
+      </div>
+      <div>
+        <strong>Phone notifications</strong>
+        <div id="deskNotifications" aria-live="polite" style="margin-top:8px">Loading notifications…</div>
+      </div>
+      <div>
+        <strong>Shared folder on the phone</strong>
+        <div id="deskFilesStatus" role="status" aria-live="polite" style="color:var(--muted);margin-top:4px">Loading the folder the phone shares…</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <button class="btn btn-soft" id="deskFilesUp" type="button">Up one level</button>
+          <button class="btn btn-soft" id="deskFilesMkdir" type="button">New folder</button>
+          <button class="btn btn-soft" id="deskFilesUploadBtn" type="button">Upload to this folder</button>
+          <input id="deskFilesUpload" type="file" hidden>
+        </div>
+        <div id="deskFilesList" style="margin-top:8px"></div>
+      </div>
+      <div>
+        <strong>Texts (SMS)</strong>
+        <div id="deskSmsStatus" role="status" aria-live="polite" style="color:var(--muted);margin-top:4px">Messages stay off until you switch them on (phone Overview) and allow SMS access.</div>
+        <div id="deskSmsThreads" style="margin-top:8px"></div>
+        <div id="deskSmsMessages" style="white-space:pre-line;margin-top:8px"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <input id="deskSmsTo" placeholder="Number for a new text" style="flex:1 1 160px;padding:9px;border:1px solid var(--line);border-radius:10px;font:inherit">
+          <input id="deskSmsText" placeholder="Write a text message" style="flex:2 1 220px;padding:9px;border:1px solid var(--line);border-radius:10px;font:inherit">
+          <button class="btn" id="deskSmsSend" type="button">Send text</button>
+        </div>
+      </div>
+      <div>
+        <strong>Calls &amp; phone status</strong>
+        <div id="deskPhoneInfo" style="color:var(--muted);margin-top:4px"></div>
+        <div id="deskCalls" style="white-space:pre-line;margin-top:8px">Loading calls…</div>
+      </div>
+      <div>
+        <strong>Phone camera (webcam)</strong>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <button class="btn btn-soft" id="deskCameraStart" type="button">Show phone camera</button>
+          <button class="btn btn-soft" id="deskCameraStop" type="button">Hide camera</button>
+        </div>
+        <img id="deskCameraImg" alt="Live phone camera" style="display:none;width:min(100%,640px);margin-top:8px;border-radius:10px;border:1px solid var(--line)">
+        <div id="deskCameraStatus" role="status" aria-live="polite" style="color:var(--muted);margin-top:4px"></div>
+      </div>
+      <div>
+        <strong>Now playing on the phone</strong>
+        <div id="deskMediaNow" style="margin-top:4px">Nothing is playing.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <button class="btn btn-soft" type="button" data-media-action="previous">Previous</button>
+          <button class="btn btn-soft" type="button" data-media-action="toggle">Play / pause</button>
+          <button class="btn btn-soft" type="button" data-media-action="next">Next</button>
+          <button class="btn btn-soft" type="button" data-media-action="stop">Stop</button>
+        </div>
+      </div>
+      <div>
+        <strong>Phone actions</strong>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center">
+          <button class="btn btn-soft" id="deskRing" type="button">Ring this phone</button>
+          <button class="btn btn-soft" id="deskRingStop" type="button">Stop ringing</button>
+          <button class="btn btn-soft" id="deskTorch" type="button" aria-pressed="false">Torch on</button>
+          <label>Volume <input id="deskVolume" type="range" min="0" max="100" value="50"></label>
+          <span id="deskVolumeNow"></span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <input id="deskNotifyTitle" placeholder="Notification title" style="flex:1 1 160px;padding:9px;border:1px solid var(--line);border-radius:10px;font:inherit">
+          <input id="deskNotifyText" placeholder="Notification text" style="flex:2 1 220px;padding:9px;border:1px solid var(--line);border-radius:10px;font:inherit">
+          <button class="btn" id="deskNotifySend" type="button">Show on phone</button>
+        </div>
+        <span id="deskActionStatus" role="status" aria-live="polite"></span>
+      </div>
+      <div>
+        <strong>Recent transfers</strong>
+        <div id="deskTransfers" style="white-space:pre-line;margin-top:8px">No transfers yet this session.</div>
       </div>
     </section>
 
@@ -1624,12 +1708,458 @@
   document.getElementById('musicSearch').addEventListener('input',renderMusic);
   setInterval(refreshMessages, 2500);
 
+  /* ---------- desk: shared clipboard + phone notifications ---------- */
+  let deskClipboardVersion = -1;
+  async function refreshDesk() {
+    const box = document.getElementById('deskClipboard');
+    const clipStatus = document.getElementById('deskClipboardStatus');
+    const deskStatus = document.getElementById('deskStatus');
+    const list = document.getElementById('deskNotifications');
+    try {
+      const clipResponse = await fetch(endpoint('/api/clipboard'), {cache:'no-store'});
+      if (clipResponse.status === 403) {
+        box.disabled = true;
+        clipStatus.textContent = 'Clipboard sync is switched off on the phone (Overview).';
+      } else if (clipResponse.ok) {
+        box.disabled = false;
+        const clip = await clipResponse.json();
+        if (clip.version !== deskClipboardVersion && document.activeElement !== box) {
+          deskClipboardVersion = clip.version;
+          box.value = clip.text || '';
+        }
+        deskStatus.textContent = clip.version ? ('Clipboard from ' + (clip.source || 'phone')) : 'Clipboard & notifications with this phone';
+      }
+      const notifResponse = await fetch(endpoint('/api/notifications'), {cache:'no-store'});
+      if (notifResponse.status === 403) {
+        list.textContent = 'Notifications are switched off on the phone (Overview).';
+      } else if (notifResponse.ok) {
+        const data = await notifResponse.json();
+        const items = data.notifications || [];
+        renderDeskNotifications(items, list);
+      }
+      refreshDeskFiles();
+      refreshDeskSms();
+      refreshDeskCalls();
+      refreshDeskMedia();
+      refreshDeskTransfers();
+    } catch (e) {
+      clipStatus.textContent = 'Could not reach the phone desk. Keep the share running and on the same network.';
+    }
+  }
+  document.getElementById('deskRefresh').addEventListener('click', refreshDesk);
+  document.getElementById('deskClipboardCopy').addEventListener('click', async () => {
+    await refreshDesk();
+    const box = document.getElementById('deskClipboard');
+    const status = document.getElementById('deskClipboardStatus');
+    box.focus();
+    box.select();
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch (e) {}
+    if (!copied && navigator.clipboard) {
+      try { await navigator.clipboard.writeText(box.value); copied = true; } catch (e) {}
+    }
+    status.textContent = copied ? 'Copied on this laptop — paste anywhere.' : 'Text selected — copy it with your keyboard.';
+  });
+  document.getElementById('deskClipboardSend').addEventListener('click', async () => {
+    const box = document.getElementById('deskClipboard');
+    const status = document.getElementById('deskClipboardStatus');
+    const text = box.value.trim();
+    if (!text) { status.textContent = 'Write or paste text first, then send it to the phone.'; return; }
+    try {
+      const response = await fetch(endpoint('/api/clipboard'), {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({text, source:'laptop'})});
+      if (!response.ok) {
+        const failure = await response.json().catch(() => ({}));
+        status.textContent = failure.error || 'The phone refused that clipboard text.';
+        return;
+      }
+      const data = await response.json();
+      if (data.clipboard) deskClipboardVersion = data.clipboard.version;
+      status.textContent = 'Sent — paste it on the phone.';
+    } catch (e) {
+      status.textContent = 'Could not reach the phone. Keep the share running.';
+    }
+  });
+
+  /* ---------- desk extras: files, sms, calls, camera, media, actions, transfers ---------- */
+  async function deskPost(path, payload) {
+    const response = await fetch(endpoint(path), {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload || {})});
+    const data = await response.json().catch(() => ({}));
+    return {ok: response.ok, status: response.status, data};
+  }
+  function deskErrorText(status, data, fallback) {
+    if (data && data.error) return data.error;
+    if (status === 403) return 'Switched off on the phone (Overview) — turn it on there first.';
+    if (status === 409) return 'No shared folder is picked on the phone yet — pick one in PocketBridge (Files tab).';
+    return fallback || 'The phone could not do that.';
+  }
+  function el(tag, text, style) {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (style) node.style.cssText = style;
+    return node;
+  }
+  function smallButton(label) {
+    const button = el('button', label, 'padding:4px 10px;border-radius:8px;border:1px solid var(--line);background:transparent;color:inherit;cursor:pointer;font:inherit;font-size:13px');
+    button.type = 'button';
+    return button;
+  }
+
+  function renderDeskNotifications(items, list) {
+    list.textContent = '';
+    if (!items.length) {
+      list.textContent = 'No phone notifications mirrored yet. Allow notification access in PocketBridge on the phone.';
+      return;
+    }
+    for (const item of items) {
+      const row = el('div', null, 'padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin-top:8px');
+      const head = el('div', (item.title || '(no title)') + (item.otp ? '  · one-time code copied' : ''),
+        'font-weight:600');
+      row.appendChild(head);
+      if (item.text) row.appendChild(el('div', item.text));
+      const meta = el('div', (item.package || '') + (item.time ? ' · ' + new Date(item.time).toLocaleTimeString() : ''),
+        'color:var(--muted);font-size:12px;margin-top:2px');
+      row.appendChild(meta);
+      const actions = el('div', null, 'display:flex;gap:6px;flex-wrap:wrap;margin-top:6px');
+      const identity = {key:item.key || '', package:item.package || '', id:item.id || 0, tag:item.tag || ''};
+      const dismiss = smallButton('Dismiss on phone');
+      dismiss.addEventListener('click', async () => {
+        const result = await deskPost('/api/notification/dismiss', identity).catch(() => null);
+        if (result && result.ok) row.remove();
+        else if (row) row.appendChild(el('div', 'That notification is no longer on the phone.', 'color:var(--muted);font-size:12px'));
+      });
+      actions.appendChild(dismiss);
+      if (item.replyable) {
+        const reply = smallButton('Reply…');
+        reply.addEventListener('click', async () => {
+          const text = prompt('Reply to ' + (item.title || 'this notification') + ':');
+          if (!text) return;
+          const result = await deskPost('/api/notification/reply', Object.assign({}, identity, {text})).catch(() => null);
+          reply.textContent = result && result.ok ? 'Reply sent' : 'Could not reply';
+        });
+        actions.appendChild(reply);
+      }
+      if (item.package) {
+        const mute = smallButton('Mute this app');
+        mute.addEventListener('click', async () => {
+          const result = await deskPost('/api/notifications/rules', {package:item.package, muted:true}).catch(() => null);
+          mute.textContent = result && result.ok ? 'Muted ✓' : 'Could not mute';
+        });
+        actions.appendChild(mute);
+      }
+      row.appendChild(actions);
+      list.appendChild(row);
+    }
+  }
+
+  let deskFilesPath = '';
+  async function refreshDeskFiles() {
+    const list = document.getElementById('deskFilesList');
+    const status = document.getElementById('deskFilesStatus');
+    if (!list || !status) return;
+    try {
+      const response = await fetch(endpoint('/api/files/list?path=' + encodeURIComponent(deskFilesPath)), {cache:'no-store'});
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        status.textContent = deskErrorText(response.status, data);
+        list.textContent = '';
+        return;
+      }
+      status.textContent = 'Shared folder: ' + (data.sharedFolder || 'phone') + (deskFilesPath ? ' · ' + deskFilesPath : ' · top level');
+      list.textContent = '';
+      const entries = data.entries || [];
+      if (!entries.length) list.appendChild(el('div', 'This folder is empty.', 'color:var(--muted)'));
+      for (const entry of entries) {
+        const row = el('div', null, 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line)');
+        const label = el('span', (entry.dir ? '📁 ' : '📄 ') + entry.name + (entry.dir ? '' : ' · ' + formatSize(entry.size)),
+          'flex:1 1 auto;min-width:160px;overflow-wrap:anywhere');
+        row.appendChild(label);
+        if (entry.dir) {
+          const open = smallButton('Open');
+          open.addEventListener('click', () => { deskFilesPath = entry.path; refreshDeskFiles(); });
+          row.appendChild(open);
+        } else {
+          const download = el('a', 'Download', 'color:inherit');
+          download.href = endpoint('/api/files/download?path=' + encodeURIComponent(entry.path));
+          download.setAttribute('download', entry.name);
+          row.appendChild(download);
+        }
+        const rename = smallButton('Rename');
+        rename.addEventListener('click', async () => {
+          const name = prompt('New name for ' + entry.name + ':', entry.name);
+          if (!name || name === entry.name) return;
+          const result = await deskPost('/api/files/rename', {path:entry.path, name}).catch(() => null);
+          if (result && result.ok) { if (result.data.entries) renderDeskFileEntries(result.data); else refreshDeskFiles(); }
+          else status.textContent = result ? deskErrorText(result.status, result.data) : 'Could not reach the phone.';
+        });
+        row.appendChild(rename);
+        const remove = smallButton('Delete');
+        remove.addEventListener('click', async () => {
+          if (!confirm('Delete ' + entry.name + ' from the shared folder on the phone?')) return;
+          const result = await deskPost('/api/files/delete', {path:entry.path}).catch(() => null);
+          if (result && result.ok) { if (result.data.entries) renderDeskFileEntries(result.data); else refreshDeskFiles(); }
+          else status.textContent = result ? deskErrorText(result.status, result.data) : 'Could not reach the phone.';
+        });
+        row.appendChild(remove);
+        list.appendChild(row);
+      }
+    } catch (e) {
+      status.textContent = 'Could not reach the phone shared folder.';
+    }
+  }
+  function renderDeskFileEntries(data) {
+    deskFilesPath = data.path || deskFilesPath;
+    refreshDeskFiles();
+  }
+  document.getElementById('deskFilesUp').addEventListener('click', () => {
+    const slash = deskFilesPath.lastIndexOf('/');
+    deskFilesPath = slash > 0 ? deskFilesPath.substring(0, slash) : '';
+    refreshDeskFiles();
+  });
+  document.getElementById('deskFilesMkdir').addEventListener('click', async () => {
+    const name = prompt('New folder name:');
+    if (!name) return;
+    const status = document.getElementById('deskFilesStatus');
+    const path = deskFilesPath ? deskFilesPath + '/' + name : name;
+    const result = await deskPost('/api/files/mkdir', {path}).catch(() => null);
+    if (result && result.ok) refreshDeskFiles();
+    else status.textContent = result ? deskErrorText(result.status, result.data) : 'Could not reach the phone.';
+  });
+  document.getElementById('deskFilesUploadBtn').addEventListener('click', () => {
+    document.getElementById('deskFilesUpload').click();
+  });
+  const deskFilesList = document.getElementById('deskFilesList');
+  deskFilesList.addEventListener('dragover', (event) => { event.preventDefault(); });
+  deskFilesList.addEventListener('drop', async (event) => {
+    event.preventDefault();
+    const status = document.getElementById('deskFilesStatus');
+    const files = Array.from((event.dataTransfer && event.dataTransfer.files) || []);
+    if (!files.length) return;
+    for (const file of files) {
+      status.textContent = 'Uploading ' + file.name + ' (' + formatSize(file.size) + ')…';
+      try {
+        const target = '/api/files/upload?dest=' + encodeURIComponent(deskFilesPath) + '&name=' + encodeURIComponent(file.name);
+        const response = await fetch(endpoint(target), {method:'POST', body:file});
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) { status.textContent = deskErrorText(response.status, data); return; }
+      } catch (e) {
+        status.textContent = 'Upload failed — keep the share running and try again.';
+        return;
+      }
+    }
+    status.textContent = files.length === 1 ? 'Dropped file uploaded.' : files.length + ' files uploaded.';
+    refreshDeskFiles();
+  });
+  document.getElementById('deskFilesUpload').addEventListener('change', async (event) => {
+    const file = event.target.files && event.target.files[0];
+    const status = document.getElementById('deskFilesStatus');
+    if (!file) return;
+    status.textContent = 'Uploading ' + file.name + ' (' + formatSize(file.size) + ')…';
+    try {
+      const target = '/api/files/upload?dest=' + encodeURIComponent(deskFilesPath) + '&name=' + encodeURIComponent(file.name);
+      const response = await fetch(endpoint(target), {method:'POST', body:file});
+      const data = await response.json().catch(() => ({}));
+      status.textContent = response.ok ? 'Uploaded ' + (data.name || file.name) + ' to the shared folder.' : deskErrorText(response.status, data);
+      if (response.ok) refreshDeskFiles();
+    } catch (e) {
+      status.textContent = 'Upload failed — keep the share running and try again.';
+    }
+    event.target.value = '';
+  });
+
+  let deskSmsThread = null;
+  let deskSmsAddress = '';
+  async function refreshDeskSms() {
+    const list = document.getElementById('deskSmsThreads');
+    const status = document.getElementById('deskSmsStatus');
+    if (!list || !status) return;
+    try {
+      const response = await fetch(endpoint('/api/sms/threads'), {cache:'no-store'});
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        status.textContent = deskErrorText(response.status, data, 'Texts are unavailable.');
+        list.textContent = '';
+        return;
+      }
+      status.textContent = 'Tap a conversation to read it. Replies go to the same number.';
+      list.textContent = '';
+      const threads = data.threads || [];
+      if (!threads.length) { list.appendChild(el('div', 'No text conversations found.', 'color:var(--muted)')); return; }
+      for (const thread of threads.slice(0, 30)) {
+        const row = el('div', null, 'display:flex;gap:8px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--line)');
+        const open = smallButton(thread.address || 'Unknown number');
+        open.addEventListener('click', () => openDeskSmsThread(thread.threadId, thread.address));
+        const preview = el('span', (thread.body || '') + (thread.count > 1 ? '  (' + thread.count + ')' : ''),
+          'color:var(--muted);overflow-wrap:anywhere;flex:1 1 auto');
+        row.appendChild(open);
+        row.appendChild(preview);
+        list.appendChild(row);
+      }
+    } catch (e) {
+      status.textContent = 'Could not reach the phone texts.';
+    }
+  }
+  async function openDeskSmsThread(threadId, address) {
+    deskSmsThread = threadId;
+    deskSmsAddress = address || '';
+    const box = document.getElementById('deskSmsMessages');
+    const to = document.getElementById('deskSmsTo');
+    if (to && address) to.value = address;
+    try {
+      const response = await fetch(endpoint('/api/sms/messages?thread=' + encodeURIComponent(threadId)), {cache:'no-store'});
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) { box.textContent = deskErrorText(response.status, data, 'Could not load that conversation.'); return; }
+      const messages = data.messages || [];
+      box.textContent = messages.length
+        ? messages.map(m => new Date(m.date).toLocaleString() + '  ' + (m.type === 2 ? 'You: ' : '') + (m.body || '')).join('\n')
+        : 'No messages in this conversation.';
+    } catch (e) {
+      box.textContent = 'Could not load that conversation.';
+    }
+  }
+  document.getElementById('deskSmsSend').addEventListener('click', async () => {
+    const status = document.getElementById('deskSmsStatus');
+    const to = document.getElementById('deskSmsTo').value.trim() || deskSmsAddress;
+    const text = document.getElementById('deskSmsText').value.trim();
+    if (!to || !text) { status.textContent = 'A number and a message are required.'; return; }
+    const result = await deskPost('/api/sms/send', {to, text}).catch(() => null);
+    if (result && result.ok) {
+      document.getElementById('deskSmsText').value = '';
+      status.textContent = 'Text sent.';
+      refreshDeskSms();
+      if (deskSmsThread != null) openDeskSmsThread(deskSmsThread, deskSmsAddress);
+    } else {
+      status.textContent = result ? deskErrorText(result.status, result.data, 'Sending failed.') : 'Could not reach the phone.';
+    }
+  });
+
+  async function refreshDeskCalls() {
+    const list = document.getElementById('deskCalls');
+    const info = document.getElementById('deskPhoneInfo');
+    if (!list || !info) return;
+    try {
+      const response = await fetch(endpoint('/api/calls'), {cache:'no-store'});
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        list.textContent = deskErrorText(response.status, data, 'Call log unavailable.');
+        info.textContent = '';
+        return;
+      }
+      const battery = data.battery || {};
+      const free = data.storageFree || 0;
+      info.textContent = 'Battery ' + (battery.percent >= 0 ? battery.percent + '%' + (battery.charging ? ' · charging' : '') : 'unknown')
+        + ' · free space ' + formatSize(free);
+      const kinds = {1:'Incoming', 2:'Outgoing', 3:'Missed'};
+      const calls = data.calls || [];
+      list.textContent = calls.length
+        ? calls.slice(0, 25).map(c => (kinds[c.type] || 'Call') + ' · ' + (c.name || c.number || 'Unknown')
+            + (c.duration ? ' · ' + Math.round(c.duration / 60) + ' min' : '')
+            + ' · ' + new Date(c.date).toLocaleString()).join('\n')
+        : 'No recent calls.';
+    } catch (e) {
+      list.textContent = 'Could not reach the phone call log.';
+    }
+  }
+
+  document.getElementById('deskCameraStart').addEventListener('click', () => {
+    const img = document.getElementById('deskCameraImg');
+    const status = document.getElementById('deskCameraStatus');
+    img.style.display = 'block';
+    img.src = endpoint('/api/camera/stream');
+    status.textContent = 'Loading the phone camera… (switch the Camera feature on in the phone Overview if this stays blank)';
+  });
+  document.getElementById('deskCameraStop').addEventListener('click', () => {
+    const img = document.getElementById('deskCameraImg');
+    img.removeAttribute('src');
+    img.style.display = 'none';
+    document.getElementById('deskCameraStatus').textContent = 'Camera hidden. The phone camera keeps running only while a viewer is connected.';
+  });
+  document.getElementById('deskCameraImg').addEventListener('error', () => {
+    document.getElementById('deskCameraStatus').textContent = 'The camera stream stopped — the permission may be missing on the phone.';
+  });
+
+  async function refreshDeskMedia() {
+    const now = document.getElementById('deskMediaNow');
+    if (!now) return;
+    try {
+      const response = await fetch(endpoint('/api/media'), {cache:'no-store'});
+      if (!response.ok) { now.textContent = 'Media controls are switched off on the phone (Overview).'; return; }
+      const session = await response.json();
+      now.textContent = session.active
+        ? [session.title, session.artist].filter(Boolean).join(' — ') + (session.playing ? '  · playing' : '  · paused')
+        : 'Nothing is playing on the phone.';
+    } catch (e) {
+      now.textContent = 'Could not reach the phone media.';
+    }
+  }
+  document.querySelectorAll('[data-media-action]').forEach(button => {
+    button.addEventListener('click', async () => {
+      const result = await deskPost('/api/media', {action:button.dataset.mediaAction}).catch(() => null);
+      if (result && result.data && result.data.session) refreshDeskMedia();
+      else if (result && !result.ok) document.getElementById('deskMediaNow').textContent = deskErrorText(result.status, result.data, 'Nothing to control right now.');
+    });
+  });
+
+  document.getElementById('deskRing').addEventListener('click', async () => {
+    const status = document.getElementById('deskActionStatus');
+    const result = await deskPost('/api/desk/action/ring', {}).catch(() => null);
+    status.textContent = result && result.ok ? 'Ringing the phone for 25 seconds…' : 'The phone could not ring.';
+  });
+  document.getElementById('deskRingStop').addEventListener('click', async () => {
+    await deskPost('/api/desk/action/stop-ring', {}).catch(() => null);
+    document.getElementById('deskActionStatus').textContent = 'Ringing stopped.';
+  });
+  let deskTorchOn = false;
+  document.getElementById('deskTorch').addEventListener('click', async (event) => {
+    deskTorchOn = !deskTorchOn;
+    const result = await deskPost('/api/desk/action/torch', {on:deskTorchOn}).catch(() => null);
+    if (result && result.ok) {
+      event.currentTarget.textContent = deskTorchOn ? 'Torch off' : 'Torch on';
+      event.currentTarget.setAttribute('aria-pressed', String(deskTorchOn));
+    } else {
+      deskTorchOn = !deskTorchOn;
+      document.getElementById('deskActionStatus').textContent = 'This phone has no working torch light.';
+    }
+  });
+  document.getElementById('deskVolume').addEventListener('change', async (event) => {
+    const result = await deskPost('/api/desk/action/volume', {percent:Number(event.target.value)}).catch(() => null);
+    document.getElementById('deskVolumeNow').textContent = result && result.data ? (result.data.percent + '%') : '';
+  });
+  document.getElementById('deskNotifySend').addEventListener('click', async () => {
+    const status = document.getElementById('deskActionStatus');
+    const title = document.getElementById('deskNotifyTitle').value;
+    const text = document.getElementById('deskNotifyText').value;
+    if (!title.trim() && !text.trim()) { status.textContent = 'Write a title or text first.'; return; }
+    const result = await deskPost('/api/desk/action/notify', {title, text}).catch(() => null);
+    status.textContent = result && result.ok ? 'Shown as a notification on the phone.' : (result ? deskErrorText(result.status, result.data) : 'Could not reach the phone.');
+  });
+
+  async function refreshDeskTransfers() {
+    const box = document.getElementById('deskTransfers');
+    if (!box) return;
+    try {
+      const response = await fetch(endpoint('/api/transfers'), {cache:'no-store'});
+      if (!response.ok) return;
+      const data = await response.json();
+      const items = data.transfers || [];
+      box.textContent = items.length
+        ? items.map(t => new Date(t.time).toLocaleTimeString() + '  '
+            + (t.direction === 'download' ? 'Phone → this laptop' : 'This laptop → phone') + '  '
+            + (t.name || 'file') + '  ' + formatSize(t.size) + (t.ok ? '' : '  (failed)')).join('\n')
+        : 'No transfers yet this session.';
+    } catch (e) { /* keep the last list */ }
+  }
+  setInterval(() => {
+    const deskTab = document.querySelector('[data-tab="desk"]');
+    if (deskTab && deskTab.classList.contains('active')) refreshDesk();
+  }, 4000);
+
   /* ---------- sections behind the tab bar ---------- */
   const TAB_GROUPS = {
     connect: ['heroSection', 'transferSection'],
     screen: ['screenSection', 'screenView'],
     files: ['inboxSection', 'inboxGrid', 'librarySection', 'kindTabs', 'grid', 'transferSection'],
     chat: ['chatSection', 'chatCard'],
+    desk: ['deskSection', 'deskCard'],
     music: ['musicSection']
   };
   function showTab(name) {
@@ -1641,6 +2171,7 @@
     });
     try { localStorage.setItem('pb_tab', name); } catch (e) {}
     if (name === 'music' && musicFiles.length === 0) loadMusic();
+    if (name === 'desk') refreshDesk();
     if (name === 'chat') {
       refreshMessages();
       if (chatNeedsBottomScroll) requestAnimationFrame(() => {

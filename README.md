@@ -4,6 +4,38 @@ PocketBridge is an open-source Android app for sharing phone media and the phone
 
 See the illustrated [quick-start guide](docs/QUICK_START_GUIDE.md) for connecting, browsing, and screen sharing.
 
+## Version 0.8.0.0 — one desk: phone + laptop as peers (Phase 2 files parity + Phase 3 phone identity)
+
+PocketBridge now follows the TwinDesk model for a phone + Windows laptop pair
+(see [docs/TWINDESK_PLAN.md](docs/TWINDESK_PLAN.md) for the audit of every
+earlier version and the phased plan):
+
+- **Overview with pairing and link delay.** Paste the Windows helper link once;
+  Overview shows the paired computer and its live latency, and Forget pairing.
+- **Desk feature switches.** Files, Screen, Clipboard, Notifications and Remote
+  can each be turned off on the phone; the server refuses a switched-off feature.
+- **Remote tab.** The phone is the laptop's touchpad and keyboard (drag, tap,
+  hold for right-click, two-finger scroll, key row, type box) sent straight to
+  the Windows helper.
+- **Desk tab: shared clipboard + notifications.** Copy on one side, paste on the
+  other — the Windows helper syncs with real Windows apps, and the laptop
+  browser gained a Desk tab with the same clipboard and the phone's mirrored
+  notifications. Chat stays as the drop between devices.
+- **Shared folder, texts, calls, camera, media (0.8.0.0).** Pick a folder on
+  the phone and browse/download/upload/rename/delete it from the laptop Desk
+  tab (drag-and-drop uploads, resumable); read and send SMS, see the call log,
+  battery and storage; watch the phone camera as a webcam; control the phone's
+  playing media; reply to, dismiss or mute mirrored notifications (one-time
+  codes copy themselves to the shared clipboard); ring/torch/volume/notify the
+  phone from the laptop; and copy pictures through the shared clipboard too.
+  Quick Settings tiles open the app and ring the phone. The new switches
+  (Messages, Calls, Camera, Media) start off and need their Android permission.
+- **"Send to computer"** in Android's share menu, and **`pocketbridge.local`**
+  answers on the hotspot so the laptop can type a name instead of the numeric
+  address. Tabs are now Overview · Screen · Files · Remote · Desk · Clone.
+
+Earlier versions:
+
 ## Version 0.6.0.6
 
 - **A cleaner video viewer.** The browser streams the original file first and fits the image to its source ratio by default. Optional Fill (crop), Stretch, 21:9, 16:10, 16:9, 3:2, 4:3, square and portrait layouts are available, along with playback speed, volume and picture-in-picture where the browser supports it.

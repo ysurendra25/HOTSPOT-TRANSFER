@@ -33,8 +33,8 @@ android {
         applicationId = "com.pocketbridge"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.6.0.6"
+        versionCode = 32
+        versionName = "0.8.0.0"
         if (project.findProperty("pocketbridgeUniversal") != "true") {
             ndk {
                 abiFilters += "arm64-v8a"
@@ -78,6 +78,7 @@ dependencies {
     implementation("io.github.webrtc-sdk:android:150.7871.04")
     implementation("dev.ffmpegkit-maintained:ffmpeg-kit-video:8.1.7")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("androidx.documentfile:documentfile:1.0.1")
     testImplementation("junit:junit:4.13.2")
     // A real org.json on the unit-test classpath: the Android stub throws unless mocked.
     testImplementation("org.json:json:20240303")

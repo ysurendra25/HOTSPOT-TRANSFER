@@ -855,10 +855,12 @@ loupeBtn.classList.toggle('on', loupeOn);
 const trays = {
   keys: document.getElementById('keysTray'),
   view: document.getElementById('viewTray'),
+  clip: document.getElementById('clipTray'),
 };
 const trayBtns = {
   keys: document.getElementById('trayKeys'),
   view: document.getElementById('trayView'),
+  clip: document.getElementById('trayClip'),
 };
 let openTray = null;
 
@@ -873,6 +875,90 @@ function setTray(name) {
 }
 trayBtns.keys.addEventListener('click', () => setTray('keys'));
 trayBtns.view.addEventListener('click', () => setTray('view'));
+trayBtns.clip.addEventListener('click', () => { setTray('clip'); if (openTray === 'clip') refreshHelperClipboard(); });
+
+// ---- shared clipboard ----
+// Copy on the phone / in a Windows app, paste here; type here and send, and
+// the text is on the phone's clipboard (and this PC's, via the helper hub).
+const clipText = document.getElementById('clipText');
+let clipVersion = -1;
+async function refreshHelperClipboard() {
+  try {
+    const r = await fetch(authed('/clipboard'));
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d.version !== clipVersion) {
+      clipVersion = d.version;
+      if (document.activeElement !== clipText) clipText.value = d.text || '';
+    }
+  } catch { /* helper offline; the tray just stays stale */ }
+}
+document.getElementById('clipSend').addEventListener('click', async () => {
+  const text = clipText.value;
+  if (!text.trim()) { toast('Clipboard is empty'); return; }
+  try {
+    const r = await fetch(authed('/clipboard'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, source: 'laptop' }),
+    });
+    if (!r.ok) throw new Error('send failed');
+    const d = await r.json();
+    clipVersion = d.version;
+    toast('Sent to the phone clipboard');
+  } catch { toast('Could not send the clipboard'); }
+});
+document.getElementById('clipCopy').addEventListener('click', async () => {
+  await refreshHelperClipboard();
+  clipText.focus();
+  clipText.select();
+  let copied = false;
+  try { copied = document.execCommand('copy'); } catch { }
+  if (!copied && navigator.clipboard) {
+    try { await navigator.clipboard.writeText(clipText.value); copied = true; } catch { }
+  }
+  toast(copied ? 'Shared text copied — paste it here' : 'Text selected — copy it with your keyboard');
+});
+setInterval(() => { if (openTray === 'clip') refreshHelperClipboard(); }, 4000);
+
+// ---- shared clipboard picture + PC -> phone notification ----
+document.getElementById('clipImgPaste').addEventListener('click', async () => {
+  try {
+    const r = await fetch(authed('/clipboard-image/data'));
+    if (!r.ok) { toast('No shared picture yet'); return; }
+    const blob = await r.blob();
+    if (!navigator.clipboard || !window.ClipboardItem) throw new Error('clipboard api unavailable');
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    toast('Shared picture copied — paste it here');
+  } catch { toast('Could not copy the picture (browser permission?)'); }
+});
+document.getElementById('clipImgSend').addEventListener('click', async () => {
+  try {
+    const items = await navigator.clipboard.read();
+    let blob = null;
+    for (const item of items) {
+      const type = item.types.find(t => t === 'image/png') || item.types.find(t => t.startsWith('image/'));
+      if (type) { blob = await item.getType(type); break; }
+    }
+    if (!blob) { toast('No picture on this clipboard — copy an image first'); return; }
+    const r = await fetch(authed('/clipboard-image?source=laptop'), { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: blob });
+    if (!r.ok) throw new Error('send failed');
+    toast('Picture sent to the phone clipboard');
+  } catch { toast('Could not send the picture'); }
+});
+document.getElementById('clipNotify').addEventListener('click', async () => {
+  const title = prompt('Notification title:', 'PocketBridge');
+  if (title === null) return;
+  const text = prompt('Notification text:', '');
+  if (text === null) return;
+  try {
+    const r = await fetch(authed('/notify'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, text }),
+    });
+    toast(r.ok ? 'Phone will show it on its next sync' : 'Could not queue that notification');
+  } catch { toast('Could not queue that notification'); }
+});
+
 
 // Tapping the picture puts the trays away — they're transient, not fixtures.
 stage.addEventListener('touchstart', () => { if (openTray) setTray(openTray); }, { passive: true });

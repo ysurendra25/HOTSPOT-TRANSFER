@@ -10,3 +10,6 @@ captures/
 
 
 outputs/
+
+# Prepared new-repo layout for TwinBridge (pushed to its own repo once created)
+tb-staging/

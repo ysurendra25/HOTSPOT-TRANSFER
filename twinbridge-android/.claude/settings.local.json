@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(unzip -o expo-skills.zip)",
+      "Bash(npx skills *)",
+      "Bash(rm -f 'C:\\\\Users\\\\lenovo/expo-skills.zip')",
+      "Bash(rm -rf 'C:\\\\Users\\\\lenovo/skills-main')",
+      "Bash(npx create-expo-app@latest expo-app -y)"
+    ]
+  }
+}

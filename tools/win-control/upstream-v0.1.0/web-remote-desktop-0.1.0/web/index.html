@@ -89,6 +89,9 @@
           overflow-x: auto; overflow-y: hidden; scrollbar-width: none; z-index: 6; }
   .tray::-webkit-scrollbar { display: none; }
   .tray.open { display: flex; }
+  #clipText { flex: 1 1 180px; min-width: 140px; height: 34px; max-height: 84px; border-radius: 7px;
+              border: 1px solid var(--line); background: #0f172a; color: var(--fg);
+              font-size: 13px; padding: 7px 9px; resize: vertical; }
   body.bar-off .tray { display: none; }
 
   /* Toggle stays reachable with the bar hidden. */
@@ -152,6 +155,7 @@
   <button class="btn" id="mRight">Right</button>
   <span class="sep"></span>
   <button class="btn" id="trayKeys">⌨</button>
+  <button class="btn" id="trayClip" title="Shared clipboard">⧉</button>
   <button class="btn" id="trayView">👁</button>
   <button class="btn" id="gear">⚙</button>
 </div>
@@ -179,6 +183,14 @@
   <button class="btn" id="loupeBtn">🔎 Loupe</button>
   <button class="btn" id="dbl">Double</button>
   <button class="btn" id="drag">Hold</button>
+</div>
+<div id="clipTray" class="tray">
+  <textarea id="clipText" rows="1" placeholder="Shared clipboard — type here, or press Copy shared" aria-label="Shared clipboard text"></textarea>
+  <button class="btn" id="clipCopy">Copy shared</button>
+  <button class="btn" id="clipSend">Send to phone</button>
+  <button class="btn" id="clipImgPaste">Paste shared picture</button>
+  <button class="btn" id="clipImgSend">Send clipboard picture</button>
+  <button class="btn" id="clipNotify">Notify phone</button>
 </div>
 <div id="shade"></div>
 <div id="sheet">
