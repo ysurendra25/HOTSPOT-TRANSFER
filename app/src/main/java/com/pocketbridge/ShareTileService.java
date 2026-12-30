@@ -1,6 +1,5 @@
 package com.pocketbridge;
 
-import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
@@ -35,14 +34,11 @@ public final class ShareTileService extends TileService {
                                 | android.app.PendingIntent.FLAG_IMMUTABLE);
                 startActivityAndCollapse(pending);
             } else {
-                startActivityAndCollapseLegacy(open);
+                // Pre-34 collapse overload is deprecated and lint-fatal;
+                // a plain start leaves the shade open on those versions.
+                startActivity(open);
             }
         });
-    }
-
-    @SuppressLint("Deprecated")
-    private void startActivityAndCollapseLegacy(Intent intent) {
-        startActivityAndCollapse(intent);
     }
 
     private void refresh() {
