@@ -61,7 +61,7 @@ final class MediaHttpServer {
     }
 
     /** Answers 403 when a desk feature (files/screen/clipboard/…) is switched off. */
-    private boolean featureOn(OutputStream output, String feature) throws IOException {
+    private boolean featureOn(OutputStream output, String feature) throws Exception {
         if (DeskStore.featureEnabled(context, feature)) return true;
         String label;
         switch (feature) {

@@ -534,8 +534,7 @@ public final class ShareSessionService extends Service {
                     String host = android.net.Uri.parse(currentUrl).getHost();
                     if (host != null) return host;
                 }
-                Addr any = pickAny(allAddresses());
-                return any == null ? null : any.ip;
+                return pickAny(allAddresses());
             });
         }
         mdns.start();

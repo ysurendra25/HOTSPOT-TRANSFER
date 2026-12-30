@@ -66,9 +66,11 @@ final class DeskStore {
     static JSONObject featuresJson(Context context) {
         JSONObject features = new JSONObject();
         SharedPreferences preferences = prefs(context);
-        for (String key : FEATURE_KEYS) {
-            features.put(key, preferences.getBoolean(key, true));
-        }
+        try {
+            for (String key : FEATURE_KEYS) {
+                features.put(key, preferences.getBoolean(key, true));
+            }
+        } catch (Exception ignored) { }
         return features;
     }
 
@@ -99,11 +101,14 @@ final class DeskStore {
             this.version = version;
         }
         JSONObject toJson() {
-            return new JSONObject()
-                    .put("text", text)
-                    .put("source", source)
-                    .put("updatedAt", updatedAt)
-                    .put("version", version);
+            JSONObject json = new JSONObject();
+            try {
+                json.put("text", text)
+                        .put("source", source)
+                        .put("updatedAt", updatedAt)
+                        .put("version", version);
+            } catch (Exception ignored) { }
+            return json;
         }
     }
 
@@ -135,7 +140,7 @@ final class DeskStore {
             if (clean == null || clean.equals(current.text)) return current;
             Clipboard next = new Clipboard(clean, source, System.currentTimeMillis(), current.version + 1);
             JSONObject state = readState(context);
-            state.put("clipboard", next.toJson());
+            try { state.put("clipboard", next.toJson()); } catch (Exception ignored) { }
             writeState(context, state);
             return next;
         }
@@ -178,16 +183,18 @@ final class DeskStore {
             JSONObject state = readState(context);
             JSONArray items = state.optJSONArray("notifications");
             if (items == null) items = new JSONArray();
-            items.put(new JSONObject()
-                    .put("title", cleanTitle.length() > 200 ? cleanTitle.substring(0, 200) : cleanTitle)
-                    .put("text", cleanText.length() > 500 ? cleanText.substring(0, 500) : cleanText)
-                    .put("package", packageName == null ? "" : packageName)
-                    .put("time", System.currentTimeMillis()));
+            try {
+                items.put(new JSONObject()
+                        .put("title", cleanTitle.length() > 200 ? cleanTitle.substring(0, 200) : cleanTitle)
+                        .put("text", cleanText.length() > 500 ? cleanText.substring(0, 500) : cleanText)
+                        .put("package", packageName == null ? "" : packageName)
+                        .put("time", System.currentTimeMillis()));
+            } catch (Exception ignored) { }
             JSONArray kept = new JSONArray();
             for (int i = Math.max(0, items.length() - MAX_NOTIFICATIONS); i < items.length(); i++) {
                 kept.put(items.optJSONObject(i));
             }
-            state.put("notifications", kept);
+            try { state.put("notifications", kept); } catch (Exception ignored) { }
             writeState(context, state);
             return true;
         }
@@ -196,7 +203,7 @@ final class DeskStore {
     static void clearNotifications(Context context) {
         synchronized (LOCK) {
             JSONObject state = readState(context);
-            state.put("notifications", new JSONArray());
+            try { state.put("notifications", new JSONArray()); } catch (Exception ignored) { }
             writeState(context, state);
         }
     }

@@ -1059,8 +1059,10 @@ public final class MainActivity extends Activity {
                 try { live = new JSONObject(event.toString()); } catch (Exception ignored) { }
                 String type = live.optString("type", "");
                 if (type.equals("click") || type.equals("dblclick") || type.equals("scroll") || type.equals("move")) {
-                    live.put("x", remoteCursor.x);
-                    live.put("y", remoteCursor.y);
+                    try {
+                        live.put("x", remoteCursor.x);
+                        live.put("y", remoteCursor.y);
+                    } catch (Exception ignored) { }
                 }
                 sendRemoteEvent(live, true);
             });

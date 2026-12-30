@@ -31,7 +31,7 @@ final class RemoteInput {
         }
 
         JSONObject moveJson() {
-            return base("move").put("x", x).put("y", y);
+            return put(put(base("move"), "x", x), "y", y);
         }
     }
 
@@ -42,33 +42,32 @@ final class RemoteInput {
     }
 
     static JSONObject move(double x, double y) {
-        return base("move").put("x", clamp01(x)).put("y", clamp01(y));
+        return put(put(base("move"), "x", clamp01(x)), "y", clamp01(y));
     }
 
     static JSONObject click(double x, double y, String button, boolean doubleClick) {
-        return base(doubleClick ? "dblclick" : "click")
-                .put("x", clamp01(x)).put("y", clamp01(y))
-                .put("button", normalizeButton(button));
+        return put(put(put(base(doubleClick ? "dblclick" : "click"), "x", clamp01(x)),
+                "y", clamp01(y)), "button", normalizeButton(button));
     }
 
     static JSONObject scroll(double x, double y, int deltaNotches) {
-        return base("scroll").put("x", clamp01(x)).put("y", clamp01(y)).put("delta", deltaNotches);
+        return put(put(put(base("scroll"), "x", clamp01(x)), "y", clamp01(y)), "delta", deltaNotches);
     }
 
     /** A named key press: Enter, Backspace, Tab, ArrowUp, Escape, F5, media keys… */
     static JSONObject key(String keyName, boolean ctrl, boolean alt, boolean shift, boolean meta) {
-        JSONObject event = base("key").put("key", keyName == null ? "" : keyName);
+        JSONObject event = put(base("key"), "key", keyName == null ? "" : keyName);
         return withModifiers(event, ctrl, alt, shift, meta);
     }
 
     /** Literal text to type on the PC (unicode), optionally with Ctrl held for shortcuts. */
     static JSONObject text(String text, boolean ctrl, boolean alt, boolean shift, boolean meta) {
-        JSONObject event = base("text").put("text", text == null ? "" : text);
+        JSONObject event = put(base("text"), "text", text == null ? "" : text);
         return withModifiers(event, ctrl, alt, shift, meta);
     }
 
     static JSONObject ping() {
-        return new JSONObject().put("type", "ping");
+        return base("ping");
     }
 
     static String normalizeButton(String button) {
@@ -79,14 +78,24 @@ final class RemoteInput {
     }
 
     private static JSONObject base(String type) {
-        return new JSONObject().put("type", type);
+        return put(new JSONObject(), "type", type);
+    }
+
+    /**
+     * JSONObject.put declares a checked JSONException on Android. These
+     * events are best-effort (a dropped field beats a crashed touchpad), so
+     * every put goes through here and simply drops the field on failure.
+     */
+    private static JSONObject put(JSONObject event, String key, Object value) {
+        try { event.put(key, value); } catch (Exception ignored) { }
+        return event;
     }
 
     private static JSONObject withModifiers(JSONObject event, boolean ctrl, boolean alt, boolean shift, boolean meta) {
-        if (ctrl) event.put("ctrl", true);
-        if (alt) event.put("alt", true);
-        if (shift) event.put("shift", true);
-        if (meta) event.put("meta", true);
+        if (ctrl) put(event, "ctrl", true);
+        if (alt) put(event, "alt", true);
+        if (shift) put(event, "shift", true);
+        if (meta) put(event, "meta", true);
         return event;
     }
 }

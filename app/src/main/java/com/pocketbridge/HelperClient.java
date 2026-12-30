@@ -314,7 +314,12 @@ final class HelperClient {
     }
 
     static void postClipboard(HelperLink link, String text, String source) throws IOException, HelperException {
-        JSONObject payload = new JSONObject().put("text", text).put("source", source);
+        JSONObject payload;
+        try {
+            payload = new JSONObject().put("text", text).put("source", source);
+        } catch (Exception invalid) {
+            throw new HelperException("Could not build the clipboard request.", 0);
+        }
         byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
         Response response = request("POST", link.url("/clipboard"), body, 2500, 6000, 2);
         if (!response.ok()) throw new HelperException(errorMessage(response.status, response.body), response.status);
